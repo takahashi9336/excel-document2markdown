@@ -47,6 +47,25 @@ stage2:
   extract_comments: true
   # 数式のキャッシュ値が None の場合に数式文字列をフォールバック出力するか
   fallback_to_formula_string: true
+  # 装飾CSSは捨てつつ、仕様の意味になり得る書式シグナルのみ軽量保持する設定
+  semantic_styles:
+    enabled: true
+    # 太字（セル全体 / リッチテキスト部分）を <strong> で保持し、ヘッダ判定にも利用
+    preserve_bold: true
+    # セルの左インデント（alignment.indent）を data-indent で保持
+    preserve_indent: true
+    # 既定フォントサイズより大きいセルを見出し候補（data-heading-level）として推定
+    detect_font_size_headings: true
+    heading_font_size_min_pt: 13.0
+    # 特徴的な文字色（赤/青/灰等）を data-emphasis として保持（黒・自動は出力しない）
+    preserve_font_color: true
+    # 特徴的な背景色（黄ハイライト/灰グレーアウト等）を data-bg として保持（白・無色は出力しない）
+    preserve_fill_color: true
+    # 背景色付き＋太字等のヘッダ帯を <th> として自動推定
+    infer_table_headers: true
+    # 現場ルールに応じた HEX -> 意味ラベルの明示マッピング（例: "FFFF00": "tbd"）
+    custom_fill_labels: {}
+    custom_font_labels: {}
   # 将来の VLM 画像化フック（初期フェーズでは false 固定）
   render_diagram_images: false
 

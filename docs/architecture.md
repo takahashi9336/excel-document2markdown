@@ -139,6 +139,10 @@ workspace/output/<run_id>/
   - DrawingML 内のオートシェイプ数、テキストボックス数、グループ図形数、コネクタ（矢印・線）数
   - 埋め込み画像数、チャート数
   - セルコメント（メモ）数、数式セル数、ハイパーリンク数
+- 書式・色プロファイル（実設計書の凡例把握用）：
+  - 取り消し線セル数（部分リッチテキスト含む）
+  - 強調文字色（赤・青・灰等）および背景色（黄ハイライト・灰塗り等）の出現件数分布
+  - 太字セル数・インデント設定セル数
 
 #### シート分類（`classification`）
 設定ファイル（`config/default.yaml`）のルールに基づき以下へ分類する：
@@ -179,6 +183,13 @@ workspace/output/<run_id>/
             "images": 0,
             "comments": 0,
             "formulas": 0
+          },
+          "style_profile": {
+            "strikethrough_cells": 0,
+            "bold_cells": 6,
+            "indented_cells": 0,
+            "font_color_counts": {"red": 2},
+            "fill_color_counts": {"header": 6, "highlight": 1}
           },
           "classification": "exclude",
           "classification_reasons": ["matched_exclude_pattern:^改版履歴$"],
@@ -222,13 +233,28 @@ Excel方眼紙の最大の問題である「大量の1列幅方眼パディン�
    - グループ図形の場合はネスト構造（親グループID・子要素順）を保持
 3. アンカー座標（上→下、左→右）でソートし、中間HTMLの `<aside class="shapes">`（および将来的なインライン近傍参照用メタデータ）として出力する。
 
-#### 2.4 図形主体シート（`diagram_heavy`）の扱いと将来拡張点
+#### 2.4 書式・色情報のノイズ削減とセマンティック正規化
+生の CSS（フォントファミリ・既定サイズ・黒文字・白背景等）は LLM にとってノイズかつトークン浪費になるため一律破棄しつつ、日本の設計書で仕様上の意味を持ち得る差分書式だけを軽量なセマンティック属性として抽出する：
+- **太字（Bold）・ヘッダ帯推定**:
+  - 背景色付き＋太字等の表見出し行は `<th>` として自動推定する。
+  - 本文セル全体またはリッチテキスト内の一部太字は `<strong>` として保持する。
+- **大きめフォントによる見出し候補**:
+  - 既定サイズより明確に大きいセル（例: 13pt 以上）に `data-heading-level` ヒントを付与する。
+- **文字色・背景色の軽量正規化（既定黒・白/無色は一切出力しない）**:
+  - RGB / テーマカラー（`theme` + `tint`）/ インデックス色を正規化 RGB へ解決し、意味を持つ色カテゴリのみ属性化する：
+    - 文字色: `data-emphasis="red"`（注意・変更点・禁止事項）、`data-emphasis="blue"`（追記・参照）、`data-emphasis="muted"`（灰文字・補足/非活性）。リッチテキスト内の一部色変更は `<span data-emphasis="red">...</span>` として保持。
+    - 背景色: `data-bg="highlight"`（黄・桃ハイライト：TBD/要確認/変更箇所）、`data-bg="muted"`（グレーアウト：非活性・対象外候補）。
+    - 設定ファイル（`stage2.semantic_styles.custom_fill_labels` / `custom_font_labels`）により、プロジェクト独自の凡例（例: `#FFFF00` → `tbd`）を上書き定義可能とする。
+- **セルインデント**:
+  - `alignment.indent > 0` のセルに `data-indent="<n>"` を付与し、項目階層を保持する。
+
+#### 2.5 図形主体シート（`diagram_heavy`）の扱いと将来拡張点
 - **初期フェーズ**: DrawingML XML からのテキスト・アンカー座標・グループ構造抽出を行い、中間HTMLに `data-classification="diagram_heavy"` および人間・LLM向けの注意メタデータを付与する。
 - **将来拡張インターフェース（VLM対応）**:
   - `stage2_preprocess/visual_renderer.py`（抽象インターフェース）を予約し、将来的に LibreOffice + PDF/PNG レンダリングで `sheets/01_<sheet>.png` を生成し、Stage 3 のマルチモーダル LLM（Bedrock Claude Vision 等）へ画像＋抽出テキストを同時投入できる設計とする。
 
-#### 2.5 中間HTML出力規約 (`01_<sheet_slug>.html`)
-LLM のトークン消費を抑えつつ表構造と注釈を正確に伝えるため、装飾CSS・インラインスタイルを排したセマンティックHTMLを出力する：
+#### 2.6 中間HTML出力規約 (`01_<sheet_slug>.html`)
+LLM のトークン消費を抑えつつ表構造・強調意図・注釈を正確に伝えるため、不要な装飾 CSS を排し、意味を持つ書式シグナルだけを軽量付与したセマンティック HTML を出力する：
 ```html
 <section data-book="order_spec.xlsx" data-sheet="受注登録画面仕様" data-classification="hybrid">
   <h1>受注登録画面仕様</h1>
@@ -240,10 +266,16 @@ LLM のトークン消費を抑えつつ表構造と注釈を正確に伝える�
       <th colspan="2">仕様・備考</th>
     </tr>
     <tr>
-      <td colspan="2">受注番号 (ORDER_NO)</td>
+      <td colspan="2"><strong>受注番号</strong> (ORDER_NO)</td>
       <td>VARCHAR</td>
       <td>16</td>
-      <td colspan="2">採番ルール: ORD-YYYYMMDD-NNNN</td>
+      <td colspan="2">採番ルール: ORD-YYYYMMDD-NNNN <span data-emphasis="red">※重複不可</span></td>
+    </tr>
+    <tr data-bg="muted">
+      <td colspan="2" data-indent="1" data-emphasis="muted">旧管理コード (LEGACY_CD)</td>
+      <td>CHAR</td>
+      <td>8</td>
+      <td colspan="2" data-bg="highlight">画面非活性（Phase2廃止予定・要確認）</td>
     </tr>
   </table>
   <aside class="shapes" data-count="1">
@@ -261,7 +293,7 @@ LLM のトークン消費を抑えつつ表構造と注釈を正確に伝える�
 </section>
 ```
 
-#### 2.6 Stage 4 検品用正本データ (`01_<sheet_slug>.source.json`)
+#### 2.7 Stage 4 検品用正本データ (`01_<sheet_slug>.source.json`)
 Stage 2 の出力時点で、取り消し線除外後の有効テキストを**出典元（セル座標 / 図形ID / コメント座標）付き**で構造化保存する：
 ```json
 {
@@ -351,6 +383,7 @@ Stage 2 の `01_<sheet>.source.json`（取り消し線除外済みの正本テ�
 | **方眼紙グリッド** | 幅2文字の方眼上に縦横不規則な結合セル・入れ子ヘッダ・項目/値ズレ配置 | Stage 1, 2 |
 | **空白・ゴミ書式** | 大量の空行/空列、1000行目に罫線・塗りつぶしだけ残存する空セル | Stage 1, 2 |
 | **取り消し線** | セル全体の取り消し線＋**セル内一部だけのリッチテキスト取り消し線**＋図形内取り消し線 | Stage 2, 4 |
+| **書式・色シグナル** | 太字ヘッダ・大きめ見出しフォント・部分太字・赤字/青字強調（部分リッチテキスト含む）・黄ハイライト（要確認）・グレーアウト行（非活性）・左インデント階層 | Stage 1, 2, 3 |
 | **オートシェイプ** | セル重なり吹き出し注釈、グループ化フロー図、コネクタ矢印、テキストボックス | Stage 1, 2, 4 |
 | **シート種別混在** | 表紙・改版履歴・目次、`hidden` / `veryHidden` シート、表主体、混在、図形主体 | Stage 1, 2 |
 | **エッジケース** | 数式セル（キャッシュあり/なし）、ゼロ埋めコード（`0001`）、日付、改行、Markdown記号（`|`, `#`, `*`）、セルコメント、識別子群（`TBL_USER`, `ERR-404`, `/api/v1/users`） | Stage 2, 3, 4 |
