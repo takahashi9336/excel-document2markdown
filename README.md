@@ -1,0 +1,2 @@
+# excel-document2markdown
+Excel方眼紙で作成された日本のシステム設計書類を生成AIに食わせられるMDファイルへ変換を行うためのプロジェクト
