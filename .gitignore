@@ -1,0 +1,103 @@
+# =============================================================================
+# 1. Confidential Data & Real Design Documents (Strict Protection)
+# =============================================================================
+# Default workspace for real Excel files, intermediate HTML, and generated Markdown
+workspace/input/*
+workspace/output/*
+!workspace/input/.gitkeep
+!workspace/output/.gitkeep
+
+# Common ad-hoc data/output directories at repo root
+/data/
+/input/
+/output/
+/runs/
+/artifacts/
+/tmp/
+
+# Block all Excel / Office / document binaries repository-wide by default
+# Dummy Excel files for testing MUST be generated at runtime via scripts/generate_dummy_excel.py
+*.xlsx
+*.xlsm
+*.xls
+*.xlsb
+*.xltx
+*.xltm
+*.ods
+*.csv
+*.tsv
+*.pdf
+*.doc
+*.docx
+*.ppt
+*.pptx
+
+# Excel temporary lock files
+~$*
+
+# Generated test fixtures
+tests/fixtures/generated/
+
+# =============================================================================
+# 2. Secrets, Credentials & Local Overrides
+# =============================================================================
+.env
+.env.*
+!.env.example
+config/*.local.yaml
+config/*.local.yml
+*.pem
+*.key
+*.p12
+.aws/
+
+# =============================================================================
+# 3. Python / Build / Test / Cache Artifacts
+# =============================================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Test, lint, and type-check caches
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+.tox/
+.nox/
+
+# =============================================================================
+# 4. IDE & OS Files
+# =============================================================================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini

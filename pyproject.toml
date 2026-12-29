@@ -1,0 +1,65 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "excel-document2markdown"
+version = "0.1.0"
+description = "Excel方眼紙設計書をAI可読なMarkdownへ変換する4段階疎結合パイプライン"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "click>=8.1.7",
+    "lxml>=5.2.0",
+    "openpyxl>=3.1.5",
+    "pydantic>=2.7.0",
+    "python-dotenv>=1.0.1",
+    "PyYAML>=6.0.1",
+]
+
+[project.optional-dependencies]
+bedrock = [
+    "anthropic[bedrock]>=0.40.0",
+    "boto3>=1.35.0",
+]
+openai = [
+    "openai>=1.50.0",
+]
+ja = [
+    "sudachipy>=0.6.8",
+    "sudachidict-core>=20240716",
+]
+all = [
+    "excel-document2markdown[bedrock,openai,ja]",
+]
+dev = [
+    "mypy>=1.11.0",
+    "pytest>=8.3.0",
+    "ruff>=0.6.0",
+    "types-PyYAML>=6.0.12",
+]
+
+[project.scripts]
+excel-doc2md = "excel_doc2md.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/excel_doc2md"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "scripts", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.mypy]
+python_version = "3.11"
+strict = false
+warn_unused_ignores = true
+warn_redundant_casts = true
+mypy_path = "src"

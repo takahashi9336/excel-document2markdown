@@ -1,0 +1,116 @@
+# excel-document2markdown デフォルト設定
+# ローカル専用の変更は config/project.local.yaml (.gitignore対象) に記述し --config で指定してください。
+
+paths:
+  input_dir: workspace/input
+  output_dir: workspace/output
+  max_slug_length: 60
+
+stage1:
+  # ネイティブ対応拡張子（.xls / .xlsb 等は unsupported_files として検知・警告）
+  supported_extensions:
+    - ".xlsx"
+    - ".xlsm"
+  warn_extensions:
+    - ".xls"
+    - ".xlsb"
+    - ".ods"
+  exclude_hidden_sheets: true
+  # 除外するシート名の正規表現パターン（部分一致ではなくフルマッチにしたい場合は ^...$ を使用）
+  exclude_sheet_patterns:
+    - "^表紙$"
+    - "^改版履歴$"
+    - "^変更履歴$"
+    - "^更新履歴$"
+    - "^目次$"
+    - "^テンプレート$"
+    - "^メモ$"
+    - "^作業用.*$"
+  # シート分類ヒューリスティック閾値
+  classification:
+    min_non_empty_cells_for_content: 1
+    # (shapes + group_shapes + connectors + images) がこの件数以上かつセル比が高い場合に diagram_heavy
+    diagram_min_objects: 5
+    diagram_object_to_cell_ratio: 0.3
+    hybrid_min_objects: 1
+
+stage2:
+  # 取り消し線（セル全体・リッチテキスト部分・図形内）の除外
+  exclude_strikethrough: true
+  # 連続する空行の最大保持数（0=完全削除, 1=セクション区切りとして1行のみ保持）
+  max_consecutive_empty_rows: 1
+  # 方眼パディング列・行（全行/全列で同一結合セルに吸収される冗長グリッド）を圧縮
+  compress_grid_padding: true
+  # DrawingML XML からのオートシェイプ・グループ図形テキスト抽出
+  extract_shapes: true
+  # セルコメント（メモ）の抽出
+  extract_comments: true
+  # 数式のキャッシュ値が None の場合に数式文字列をフォールバック出力するか
+  fallback_to_formula_string: true
+  # 将来の VLM 画像化フック（初期フェーズでは false 固定）
+  render_diagram_images: false
+
+stage3:
+  # 実行モード: "export_only" | "bedrock_claude" | "openai_compatible"
+  # 既定は安全のため外部送信しない export_only
+  mode: export_only
+  prompt_template: prompts/reconstruct_default.md
+  # 1リクエストあたりの最大入力文字数目安（超過時は論理セクション単位で分割）
+  chunk_char_limit: 24000
+  # 出力Markdownの既定パラメータ
+  max_output_tokens: 8192
+  temperature: 0.0
+  retry_max_attempts: 3
+  retry_backoff_sec: 2.0
+  # export_only 以外のモードでも投入プロンプトを保存するか（デバッグ用）
+  save_prompts_dump: false
+
+  # AWS Bedrock 経由の Claude 設定（認証は AWS 標準認証チェーン / .env を使用）
+  bedrock_claude:
+    region: "${AWS_REGION:-ap-northeast-1}"
+    # 推論プロファイルID または Bedrock モデルID を指定
+    model_id: "${BEDROCK_MODEL_ID:-jp.anthropic.claude-sonnet-4-5-20250929-v1:0}"
+    profile_name: "${AWS_PROFILE:-}"
+
+  # ローカルLLM / OpenAI互換エンドポイント設定（Ollama, vLLM, LM Studio, llama.cpp 等）
+  openai_compatible:
+    base_url: "${LOCAL_LLM_BASE_URL:-http://localhost:11434/v1}"
+    api_key: "${LOCAL_LLM_API_KEY:-not-needed}"
+    model: "${LOCAL_LLM_MODEL:-}"
+    timeout_sec: 300
+    extra_body: {}
+
+stage4:
+  # 日本語トークナイザ: "sudachi"（未導入時は自動で "regex" へフォールバック） | "regex"
+  tokenizer: sudachi
+  sudachi_split_mode: C
+  # 判定閾値
+  thresholds:
+    # Layer 1: 英数識別子・数値の網羅率（これ未満は FAIL）
+    identifier_recall_fail: 0.98
+    identifier_recall_warn: 1.00
+    # Layer 2: 日本語キーワード網羅率
+    keyword_recall_fail: 0.80
+    keyword_recall_warn: 0.90
+    # Layer 3: 正規化文字数比（極端な要約・省略の検知）
+    min_char_ratio_warn: 0.55
+    min_char_ratio_fail: 0.35
+  # Layer 3: 元テキストに存在しないのに出力MDで増えた場合に警告する省略フレーズ
+  omission_phrases:
+    - "以下同様"
+    - "以下省略"
+    - "以降省略"
+    - "中略"
+    - "割愛"
+    - "（省略）"
+    - "(省略)"
+    - "…（略）"
+    - "etc."
+    - "..."
+  # 検品対象外とする一般的な定型ノイズ語
+  stopwords:
+    - "No"
+    - "No."
+    - "項番"
+    - "備考"
+    - "メモ"
