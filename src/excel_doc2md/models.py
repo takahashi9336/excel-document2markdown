@@ -89,6 +89,9 @@ class WorkbookInventory(BaseModel):
     relative_path: str
     extension: str
     file_sha256: str = ""
+    converted_from: str | None = None
+    conversion_backend: str | None = None
+    resolved_source_path: str | None = None
     sheets: list[SheetInventory] = Field(default_factory=list)
 
 

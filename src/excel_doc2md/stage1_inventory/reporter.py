@@ -46,12 +46,13 @@ def render_inventory_markdown(report: InventoryReport) -> str:
         s.classification for wb in report.workbooks for s in wb.sheets
     )
 
+    converted_books = sum(1 for wb in report.workbooks if wb.converted_from is not None)
     lines: list[str] = [
         "# Stage 1 インベントリ・シート仕分けサマリ",
         "",
         f"- **入力ルート**: `{report.input_root}`",
         f"- **生成日時 (UTC)**: `{report.generated_at}`",
-        f"- **対象ブック数**: {len(report.workbooks)}",
+        f"- **対象ブック数**: {len(report.workbooks)}（うち旧形式自動変換: {converted_books} 件）",
         f"- **総シート数**: {total_sheets}（Stage 2 処理対象: **{selected_sheets}**）",
         f"- **非対応ファイル警告**: {len(report.unsupported_files)} 件",
         "",
@@ -70,7 +71,8 @@ def render_inventory_markdown(report: InventoryReport) -> str:
                 "## 非対応ファイル警告（要事前変換）",
                 "",
                 "以下のファイルは `.xlsx` / `.xlsm` ではないため自動処理から除外されました。",
-                "LibreOffice 等で `.xlsx` へ変換したうえで再実行してください。",
+                "`--convert-legacy`（または `stage1.legacy_conversion.enabled: true`）を"
+                "有効にするか、LibreOffice 等で `.xlsx` へ変換したうえで再実行してください。",
                 "",
                 "| パス | 拡張子 | 理由 | 変換コマンド例 |",
                 "| :--- | :--- | :--- | :--- |",
@@ -84,7 +86,10 @@ def render_inventory_markdown(report: InventoryReport) -> str:
     lines.extend(["", "## ブック別シート一覧", ""])
 
     for wb in report.workbooks:
-        lines.append(f"### `{wb.relative_path}` (`{wb.book_id}`)")
+        conv_badge = (
+            f" [自動変換済: `{wb.conversion_backend}`]" if wb.converted_from is not None else ""
+        )
+        lines.append(f"### `{wb.relative_path}` (`{wb.book_id}`){conv_badge}")
         lines.append("")
 
         font_totals, fill_totals = _aggregate_book_styles(wb)

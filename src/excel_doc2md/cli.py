@@ -82,6 +82,19 @@ def config_check(config_path: Path | None) -> None:
     ),
 )
 @click.option(
+    "--convert-legacy/--no-convert-legacy",
+    "convert_legacy",
+    default=None,
+    help="Auto-convert legacy .xls/.xlsb/.ods files locally into stage1/converted/*.xlsx.",
+)
+@click.option(
+    "--converter",
+    "converter_backend",
+    type=click.Choice(["auto", "libreoffice", "excel_com"]),
+    default=None,
+    help="Legacy conversion backend (auto=LibreOffice or Windows Excel COM).",
+)
+@click.option(
     "--config",
     "config_path",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
@@ -94,10 +107,22 @@ def stage1_cmd(
     run_id: str | None,
     output_dir: Path | None,
     snapshot_input: bool,
+    convert_legacy: bool | None,
+    converter_backend: str | None,
     config_path: Path | None,
 ) -> None:
     """Run Stage 1: scan Excel workbooks, profile objects/styles, and classify sheets."""
-    cfg = load_config(config_path=config_path)
+    legacy_overrides: dict[str, object] = {}
+    if convert_legacy is not None:
+        legacy_overrides["enabled"] = convert_legacy
+    if converter_backend is not None:
+        legacy_overrides["backend"] = converter_backend
+        if convert_legacy is None:
+            legacy_overrides["enabled"] = True
+    overrides = (
+        {"stage1": {"legacy_conversion": legacy_overrides}} if legacy_overrides else None
+    )
+    cfg = load_config(config_path=config_path, overrides=overrides)
     input_root = Path(cfg.paths.input_dir)
     output_root = Path(cfg.paths.output_dir)
 
@@ -140,11 +165,14 @@ def stage1_cmd(
     )
     total_sheets = sum(len(wb.sheets) for wb in report.workbooks)
     selected_sheets = sum(1 for wb in report.workbooks for s in wb.sheets if s.selected)
+    converted_books = sum(1 for wb in report.workbooks if wb.converted_from is not None)
 
     click.echo(
         f"Stage 1 completed: {len(report.workbooks)} workbooks, {total_sheets} sheets "
         f"(selected: {selected_sheets}), unsupported: {len(report.unsupported_files)}"
     )
+    if converted_books:
+        click.echo(f"  - Converted: {converted_books} legacy workbook(s) -> stage1/converted/")
     click.echo(f"  - Project:  {effective_project}")
     click.echo(f"  - Run ID:   {effective_run_id}")
     click.echo(f"  - Run Dir:  {resolved_output}")
@@ -504,6 +532,19 @@ def stage4_cmd(
     help="Copy target input files into <run_dir>/input_snapshot/ for self-contained runs.",
 )
 @click.option(
+    "--convert-legacy/--no-convert-legacy",
+    "convert_legacy",
+    default=None,
+    help="Auto-convert legacy .xls/.xlsb/.ods files locally into stage1/converted/*.xlsx.",
+)
+@click.option(
+    "--converter",
+    "converter_backend",
+    type=click.Choice(["auto", "libreoffice", "excel_com"]),
+    default=None,
+    help="Legacy conversion backend (auto=LibreOffice or Windows Excel COM).",
+)
+@click.option(
     "--mode",
     "mode_override",
     type=click.Choice(["export_only", "bedrock_claude", "openai_compatible"]),
@@ -549,6 +590,8 @@ def run_cmd(
     run_id: str | None,
     output_dir: Path | None,
     snapshot_input: bool,
+    convert_legacy: bool | None,
+    converter_backend: str | None,
     mode_override: str | None,
     book_filter: str | None,
     sheet_filter: str | None,
@@ -557,7 +600,17 @@ def run_cmd(
     config_path: Path | None,
 ) -> None:
     """Run the full pipeline end-to-end (Stage 1 -> Stage 2 -> Stage 3 -> Stage 4)."""
-    cfg = load_config(config_path=config_path)
+    legacy_overrides: dict[str, object] = {}
+    if convert_legacy is not None:
+        legacy_overrides["enabled"] = convert_legacy
+    if converter_backend is not None:
+        legacy_overrides["backend"] = converter_backend
+        if convert_legacy is None:
+            legacy_overrides["enabled"] = True
+    overrides = (
+        {"stage1": {"legacy_conversion": legacy_overrides}} if legacy_overrides else None
+    )
+    cfg = load_config(config_path=config_path, overrides=overrides)
     input_root = Path(cfg.paths.input_dir)
     output_root = Path(cfg.paths.output_dir)
 

@@ -82,6 +82,11 @@ excel-doc2md runs
      excel-doc2md stage1 --input "D:\specs\画面設計書.xlsx"
      ```
    - 実行時点の入力ファイルをラン内に隔離コピーしたい場合（将来の UI モード相当）は `--snapshot-input` を付与します。
+   - **`.xls` / `.xlsb` / `.ods` を含んでいる場合**は `--convert-legacy` を付けると、元ファイルには触れず `stage1/converted/` へローカル自動変換（LibreOffice または Windows の Microsoft Excel COM を自動検出、`--converter excel_com` / `libreoffice` で明示指定も可能）してそのまま Stage 1〜4 を通せます：
+     ```bash
+     excel-doc2md stage1 --project order_system --convert-legacy
+     # 常時有効にする場合は config/project.local.yaml に stage1.legacy_conversion.enabled: true を記述
+     ```
 3. 出力された `workspace/output/order_system/<run_id>/stage1/inventory_summary.md` で以下を確認します：
    - `.xls` / `.xlsb` の非対応警告の有無
    - シート分類（`text_table` / `hybrid` / `diagram_heavy` / `exclude` / `empty`）

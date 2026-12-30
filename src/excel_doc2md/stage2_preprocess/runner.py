@@ -281,7 +281,11 @@ def run_stage2(
 
     metas: list[BookMeta] = []
     for wb_inv in target_workbooks:
-        wb_path = resolved_input_root / wb_inv.relative_path
+        if wb_inv.resolved_source_path:
+            cand = Path(wb_inv.resolved_source_path)
+            wb_path = cand if cand.is_absolute() else (inv_file.parent / cand)
+        else:
+            wb_path = resolved_input_root / wb_inv.relative_path
         if not wb_path.is_file():
             raise FileNotFoundError(f"Workbook listed in inventory not found: {wb_path}")
         metas.append(

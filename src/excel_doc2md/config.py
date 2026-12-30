@@ -30,12 +30,23 @@ class Stage1ClassificationConfig(BaseModel):
     hybrid_min_objects: int = Field(default=1, ge=1)
 
 
+class LegacyConversionConfig(BaseModel):
+    """Configuration for optional local .xls / .xlsb / .ods -> .xlsx auto-conversion."""
+
+    enabled: bool = False
+    backend: Literal["auto", "libreoffice", "excel_com"] = "auto"
+    extensions: list[str] = Field(default_factory=lambda: [".xls", ".xlsb", ".ods"])
+    soffice_path: str = ""
+    timeout_sec: int = Field(default=120, ge=10)
+
+
 class Stage1Config(BaseModel):
     supported_extensions: list[str] = Field(default_factory=lambda: [".xlsx", ".xlsm"])
     warn_extensions: list[str] = Field(default_factory=lambda: [".xls", ".xlsb", ".ods"])
     exclude_hidden_sheets: bool = True
     exclude_sheet_patterns: list[str] = Field(default_factory=list)
     classification: Stage1ClassificationConfig = Field(default_factory=Stage1ClassificationConfig)
+    legacy_conversion: LegacyConversionConfig = Field(default_factory=LegacyConversionConfig)
 
 
 class SemanticStylesConfig(BaseModel):

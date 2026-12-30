@@ -146,7 +146,9 @@ workspace/
 #### 対象拡張子とファイル走査
 - **入力対象**: ディレクトリ（再帰走査）および**単一ファイル指定**（`.xlsx` / `.xlsm`）の両方に対応。
 - **ネイティブ対象**: `.xlsx`, `.xlsm`（マクロコード自体は実行・解釈せず、シートおよび DrawingML XML のみを安全に読み取る）。各ブックの `file_sha256`（SHA-256 ダイジェスト）を記録し、将来の差分実行・変更検知に備える。
-- **非対応旧形式・その他形式の検知**: `.xls`, `.xlsb`, `.ods` 等が入力ディレクトリに存在する場合、処理エラーで落とさず `inventory.json` の `unsupported_files` に記録し、`inventory_summary.md` で一覧警告および LibreOffice（`soffice --headless --convert-to xlsx`）による事前変換ガイドを表示する。
+- **非対応旧形式・その他形式の検知およびローカル自動変換フック**:
+  - 既定では `.xls`, `.xlsb`, `.ods` を処理エラーで落とさず `inventory.json` の `unsupported_files` に記録し、`inventory_summary.md` で一覧警告および変換ガイドを表示する。
+  - `--convert-legacy`（または `stage1.legacy_conversion.enabled: true`）を有効にした場合は、元入力ファイルを一切変更せずローカル変換フック（`auto` = LibreOffice headless `soffice` 優先、Windows では Microsoft Excel COM へ自動フォールバック）で `<run_dir>/stage1/converted/` へ `.xlsx` 変換し、`WorkbookInventory` に `converted_from` / `conversion_backend` / `resolved_source_path` を記録して Stage 1〜4 を透過実行する（変換失敗時のみ `unsupported_files` へ記録して他ファイルの処理を継続）。
 - Excel 一時ロックファイル（`~$*`）は自動的に無視する。
 - **`--snapshot-input` オプション（UI モード対応）**: 指定時は対象入力ファイルを `<run_dir>/input_snapshot/` へコピーし、元フォルダ変更の影響を受けない自己完結ランとして実行する。
 

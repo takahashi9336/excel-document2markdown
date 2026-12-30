@@ -33,6 +33,19 @@ stage1:
     diagram_min_objects: 5
     diagram_object_to_cell_ratio: 0.3
     hybrid_min_objects: 1
+  # 旧形式 (.xls / .xlsb / .ods) のローカル自動変換フック（元ファイルは変更せず stage1/converted/ へ出力）
+  legacy_conversion:
+    # 既定は false（CLI の --convert-legacy または project.local.yaml で true にして有効化）
+    enabled: false
+    # "auto"（LibreOffice 優先、Windows では Excel COM へ自動フォールバック）| "libreoffice" | "excel_com"
+    backend: auto
+    extensions:
+      - ".xls"
+      - ".xlsb"
+      - ".ods"
+    # LibreOffice の実行ファイルパス（空なら PATH / 標準インストール先を自動検出）
+    soffice_path: ""
+    timeout_sec: 120
 
 stage2:
   # 取り消し線（セル全体・リッチテキスト部分・図形内）の除外

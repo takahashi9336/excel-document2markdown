@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tempfile
 from collections import Counter
 from pathlib import Path
 from typing import Any, cast
@@ -28,6 +29,7 @@ from excel_doc2md.utils.colors import (
     resolve_cell_fill_color,
     resolve_openpyxl_color,
 )
+from excel_doc2md.utils.legacy_converter import LegacyExcelConverter, resolve_legacy_converter
 from excel_doc2md.utils.ooxml import SheetDrawingData, extract_workbook_drawings
 from excel_doc2md.utils.sanitize import (
     make_indexed_slug,
@@ -226,15 +228,20 @@ def scan_workbook(
     relative_path: str,
     config: PipelineConfig,
     disambiguate_ext: str | None = None,
+    original_extension: str | None = None,
+    source_sha256: str | None = None,
+    converted_from: str | None = None,
+    conversion_backend: str | None = None,
+    resolved_source_path: str | None = None,
 ) -> WorkbookInventory:
-    """Inspect a single .xlsx / .xlsm workbook and classify all its worksheets."""
+    """Inspect a single .xlsx / .xlsm (or converted legacy) workbook and classify all sheets."""
     max_slug = config.paths.max_slug_length
     book_slug = sanitize_relative_book_slug(
         relative_path,
         max_segment_length=max_slug,
         disambiguate_ext=disambiguate_ext,
     )
-    digest = sha256_file(workbook_path)
+    digest = source_sha256 if source_sha256 is not None else sha256_file(workbook_path)
 
     drawings_by_sheet = extract_workbook_drawings(
         workbook_path,
@@ -279,19 +286,35 @@ def scan_workbook(
         book_id=book_slug,
         book_slug=book_slug,
         relative_path=relative_path,
-        extension=workbook_path.suffix.lower(),
+        extension=original_extension or workbook_path.suffix.lower(),
         file_sha256=digest,
+        converted_from=converted_from,
+        conversion_backend=conversion_backend,
+        resolved_source_path=resolved_source_path,
         sheets=sheets,
     )
 
 
-def scan_input(input_path: Path, config: PipelineConfig) -> InventoryReport:
-    """Scan a directory recursively or a single Excel file into an InventoryReport."""
+def scan_input(
+    input_path: Path,
+    config: PipelineConfig,
+    *,
+    stage1_dir: Path | None = None,
+    converter: LegacyExcelConverter | None = None,
+) -> InventoryReport:
+    """Scan a directory recursively or a single Excel file into an InventoryReport.
+
+    When stage1.legacy_conversion.enabled is True, matching legacy files (.xls/.xlsb/.ods)
+    are converted locally into <stage1_dir>/converted/ without modifying input files and
+    scanned identically to native .xlsx/.xlsm workbooks.
+    """
     if not input_path.exists():
         raise FileNotFoundError(f"Input path does not exist: {input_path}")
 
     supported_exts = {ext.lower() for ext in config.stage1.supported_extensions}
     warn_exts = {ext.lower() for ext in config.stage1.warn_extensions}
+    conv_cfg = config.stage1.legacy_conversion
+    convertible_exts = {ext.lower() for ext in conv_cfg.extensions}
 
     if input_path.is_file():
         input_root = input_path.parent
@@ -303,45 +326,144 @@ def scan_input(input_path: Path, config: PipelineConfig) -> InventoryReport:
             key=lambda p: p.relative_to(input_path).as_posix(),
         )
 
-    supported_paths: list[Path] = []
+    # Entries: (scan_path, rel_posix, orig_ext, orig_sha256, conv_from, conv_backend, resolved_src)
+    scan_targets: list[tuple[Path, str, str, str | None, str | None, str | None, str | None]] = []
     unsupported_files: list[UnsupportedFile] = []
+
+    active_converter: LegacyExcelConverter | None = converter
+    converter_checked = converter is not None
+    fallback_conv_dir: Path | None = None
+
+    # Pre-count legacy stems per directory so e.g. spec.xls + spec.xlsb don't collide on disk
+    legacy_stem_counts: Counter[tuple[str, str]] = Counter()
+    for path in all_files:
+        if path.name.startswith("~$"):
+            continue
+        ext = path.suffix.lower()
+        if ext in warn_exts and ext in convertible_exts:
+            rel = path.relative_to(input_root)
+            legacy_stem_counts[(rel.parent.as_posix(), rel.stem)] += 1
 
     for path in all_files:
         # Always ignore temporary Excel lock files
         if path.name.startswith("~$"):
             continue
         ext = path.suffix.lower()
-        rel_posix = path.relative_to(input_root).as_posix()
-        if ext in supported_exts:
-            supported_paths.append(path)
-        elif ext in warn_exts:
-            reason = _UNSUPPORTED_REASONS.get(ext, "unsupported_spreadsheet_format")
-            unsupported_files.append(
-                UnsupportedFile(
-                    path=rel_posix,
-                    extension=ext,
-                    reason=reason,
-                    conversion_hint=f'soffice --headless --convert-to xlsx "{rel_posix}"',
-                )
-            )
-
-    # Detect stem collisions within the same folder (e.g., spec.xlsx + spec.xlsm)
-    stem_counts: Counter[tuple[str, str]] = Counter()
-    for path in supported_paths:
-        rel = path.relative_to(input_root)
-        stem_counts[(rel.parent.as_posix(), rel.stem)] += 1
-
-    workbooks: list[WorkbookInventory] = []
-    for path in supported_paths:
         rel = path.relative_to(input_root)
         rel_posix = rel.as_posix()
-        has_collision = stem_counts[(rel.parent.as_posix(), rel.stem)] > 1
+
+        if ext in supported_exts:
+            scan_targets.append((path, rel_posix, ext, None, None, None, None))
+            continue
+
+        if ext not in warn_exts:
+            continue
+
+        if conv_cfg.enabled and ext in convertible_exts:
+            if not converter_checked:
+                active_converter = resolve_legacy_converter(conv_cfg)
+                converter_checked = True
+
+            if active_converter is None:
+                unsupported_files.append(
+                    UnsupportedFile(
+                        path=rel_posix,
+                        extension=ext,
+                        reason="legacy_converter_unavailable",
+                        conversion_hint=(
+                            "LibreOffice (soffice) または Windows Excel COM が見つかりません。"
+                            f'手動変換例: soffice --headless --convert-to xlsx "{rel_posix}"'
+                        ),
+                    )
+                )
+                continue
+
+            if stage1_dir is not None:
+                conv_root = stage1_dir / "converted"
+            else:
+                if fallback_conv_dir is None:
+                    fallback_conv_dir = Path(tempfile.mkdtemp(prefix="excel_doc2md_conv_"))
+                conv_root = fallback_conv_dir
+
+            need_ext_tag = legacy_stem_counts[(rel.parent.as_posix(), rel.stem)] > 1
+            out_stem = f"{rel.stem}_{ext.lstrip('.')}" if need_ext_tag else rel.stem
+            dest_xlsx = conv_root / rel.parent / f"{out_stem}.xlsx"
+
+            conv_res = active_converter.convert_to_xlsx(
+                path,
+                dest_xlsx,
+                timeout_sec=conv_cfg.timeout_sec,
+            )
+            if conv_res.success and conv_res.output_path is not None:
+                resolved_ref = (
+                    conv_res.output_path.relative_to(stage1_dir).as_posix()
+                    if stage1_dir is not None
+                    else conv_res.output_path.as_posix()
+                )
+                scan_targets.append(
+                    (
+                        conv_res.output_path,
+                        rel_posix,
+                        ext,
+                        sha256_file(path),
+                        rel_posix,
+                        conv_res.backend or active_converter.backend_name,
+                        resolved_ref,
+                    )
+                )
+            else:
+                unsupported_files.append(
+                    UnsupportedFile(
+                        path=rel_posix,
+                        extension=ext,
+                        reason=f"legacy_conversion_failed: {conv_res.error or 'unknown error'}",
+                        conversion_hint=f'soffice --headless --convert-to xlsx "{rel_posix}"',
+                    )
+                )
+            continue
+
+        reason = _UNSUPPORTED_REASONS.get(ext, "unsupported_spreadsheet_format")
+        unsupported_files.append(
+            UnsupportedFile(
+                path=rel_posix,
+                extension=ext,
+                reason=reason,
+                conversion_hint=(
+                    f'excel-doc2md stage1 --convert-legacy / '
+                    f'soffice --headless --convert-to xlsx "{rel_posix}"'
+                ),
+            )
+        )
+
+    # Detect stem collisions within the same folder across both native and converted workbooks
+    stem_counts: Counter[tuple[str, str]] = Counter()
+    for _, rel_posix, _, _, _, _, _ in scan_targets:
+        rel_p = Path(rel_posix)
+        stem_counts[(rel_p.parent.as_posix(), rel_p.stem)] += 1
+
+    workbooks: list[WorkbookInventory] = []
+    for (
+        scan_path,
+        rel_posix,
+        orig_ext,
+        orig_sha,
+        conv_from,
+        conv_backend,
+        resolved_src,
+    ) in scan_targets:
+        rel_p = Path(rel_posix)
+        has_collision = stem_counts[(rel_p.parent.as_posix(), rel_p.stem)] > 1
         workbooks.append(
             scan_workbook(
-                path,
+                scan_path,
                 relative_path=rel_posix,
                 config=config,
-                disambiguate_ext=path.suffix if has_collision else None,
+                disambiguate_ext=orig_ext if has_collision else None,
+                original_extension=orig_ext,
+                source_sha256=orig_sha,
+                converted_from=conv_from,
+                conversion_backend=conv_backend,
+                resolved_source_path=resolved_src,
             )
         )
 
@@ -352,6 +474,12 @@ def scan_input(input_path: Path, config: PipelineConfig) -> InventoryReport:
     )
 
 
-def scan_directory(input_dir: Path, config: PipelineConfig) -> InventoryReport:
+def scan_directory(
+    input_dir: Path,
+    config: PipelineConfig,
+    *,
+    stage1_dir: Path | None = None,
+    converter: LegacyExcelConverter | None = None,
+) -> InventoryReport:
     """Backward-compatible alias for scan_input()."""
-    return scan_input(input_dir, config)
+    return scan_input(input_dir, config, stage1_dir=stage1_dir, converter=converter)
