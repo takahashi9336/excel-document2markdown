@@ -94,6 +94,16 @@
     return CLASSIFICATION_LABELS[value] || value;
   }
 
+  /** Book names in the sheet trees are headings, not selectable items. */
+  function treeBookHeader(relativePath) {
+    return (
+      '<div class="tree-book-header"><span class="tree-book-kind">ブック（選択不可）</span>' +
+      '<span class="tree-book-name">' +
+      escapeHtml(relativePath) +
+      "</span></div>"
+    );
+  }
+
   function isActiveRun(job) {
     return Boolean(
       state.activeRun &&
@@ -629,11 +639,7 @@
           visTag +
           '</div><div class="sheet-sub">' +
           s.sheet_index +
-          '番目のシート <button class="btn-link btn-exclude-right" data-book-id="' +
-          escapeHtml(wb.book_id) +
-          '" data-sheet-index="' +
-          s.sheet_index +
-          '" title="このシートと、それより右のシートをすべて対象外にします">ここから右をすべて外す</button></div></td>' +
+          '番目のシート</div></td>' +
           '<td><span class="badge badge-' +
           escapeHtml(s.classification) +
           '">' +
@@ -669,21 +675,6 @@
       cb.addEventListener("change", () => {
         const key = cb.dataset.bookId + "::" + cb.dataset.sheetIndex;
         state.s1Pending.set(key, cb.checked);
-        renderStage1();
-      });
-    });
-
-    container.querySelectorAll(".btn-exclude-right").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const bookId = btn.dataset.bookId;
-        const fromIdx = Number(btn.dataset.sheetIndex);
-        const wb = inv.workbooks.find((w) => w.book_id === bookId);
-        if (!wb) return;
-        wb.sheets.forEach((s) => {
-          if (s.sheet_index >= fromIdx) {
-            state.s1Pending.set(bookId + "::" + s.sheet_index, false);
-          }
-        });
         renderStage1();
       });
     });
@@ -796,9 +787,10 @@
       }
     }
 
-    let treeHtml = '<div class="tree-pane">';
+    let treeHtml =
+      '<div class="tree-pane"><div class="tree-hint">ブック名の下にあるシートを選んでください</div>';
     books.forEach((b) => {
-      treeHtml += '<div class="tree-book-header">' + escapeHtml(b.relative_path) + "</div>";
+      treeHtml += treeBookHeader(b.relative_path);
       b.sheets.forEach((s) => {
         const isActive =
           state.s2Selected &&
@@ -985,11 +977,12 @@
       }
     }
 
-    let treeHtml = '<div class="tree-pane">';
+    let treeHtml =
+      '<div class="tree-pane"><div class="tree-hint">ブック名の下にあるシートを選んでください</div>';
     if (mdBooks.length > 0) {
       treeHtml += '<div class="sidebar-heading" style="padding:4px 6px;"><h2>生成 Markdown</h2></div>';
       mdBooks.forEach((b) => {
-        treeHtml += '<div class="tree-book-header">' + escapeHtml(b.relative_path) + "</div>";
+        treeHtml += treeBookHeader(b.relative_path);
         if (b.has_index) {
           const activeIdx =
             state.s3Selected &&
@@ -1028,7 +1021,7 @@
       treeHtml +=
         '<div class="sidebar-heading" style="padding:12px 6px 4px;"><h2>プロンプトダンプ</h2></div>';
       promptBooks.forEach((b) => {
-        treeHtml += '<div class="tree-book-header">' + escapeHtml(b.relative_path) + "</div>";
+        treeHtml += treeBookHeader(b.relative_path);
         b.sheets.forEach((s) => {
           if (!s.exists) return;
           const active =

@@ -784,12 +784,37 @@ code {
   padding: 10px;
 }
 
-.tree-book-header {
+.tree-hint {
+  color: var(--ink-muted);
   font-size: 11.5px;
-  font-weight: 700;
-  color: var(--ink-secondary);
-  padding: 8px 6px 4px;
+  padding: 2px 6px 8px;
+}
+
+/* Book names are headings: a filled band, clearly not a button */
+.tree-book-header {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 7px 9px;
+  margin: 10px 0 4px;
+  cursor: default;
   word-break: break-all;
+}
+
+.tree-book-kind {
+  display: block;
+  color: var(--ink-muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.tree-book-name {
+  display: block;
+  margin-top: 1px;
+  color: var(--ink-primary);
+  font-size: 12.5px;
+  font-weight: 700;
 }
 
 .tree-item {
@@ -797,11 +822,12 @@ code {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  width: 100%;
+  width: calc(100% - 14px);
   padding: 6px 8px;
-  margin-bottom: 2px;
+  margin: 0 0 2px 14px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-left: 2px solid var(--border-strong);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   background: transparent;
   color: var(--ink-primary);
   font-size: 12.5px;
@@ -816,6 +842,7 @@ code {
 .tree-item.active {
   background: var(--accent-soft);
   border-color: rgba(29, 78, 216, 0.25);
+  border-left-color: var(--accent);
   font-weight: 600;
 }
 
@@ -1225,21 +1252,6 @@ code {
   margin-top: 2px;
   color: var(--ink-muted);
   font-size: 11.5px;
-}
-
-.btn-link {
-  border: none;
-  background: transparent;
-  padding: 0;
-  color: var(--accent);
-  font: inherit;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.btn-link:hover {
-  color: var(--accent-hover);
 }
 
 .sheet-table input[type="checkbox"] {

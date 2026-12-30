@@ -141,7 +141,7 @@
             <div class="empty-state">
               <h3>Stage 1: 設計書棚卸しとシート仕分け</h3>
               <p>左サイドバーで案件を選択（または Excel をアップロード）し、「Stage 1 実行」を押すと、全ブックのシート一覧・書式プロファイル・非対応ファイルが表示されます。</p>
-              <p>実行後はチェックボックスや「右を除外 →」ボタン（<code>OLD⇒</code> 等の仕切りシート対策）で処理対象を柔軟に絞り込めます。</p>
+              <p>実行後はチェックボックスで、処理するシートを絞り込めます。</p>
             </div>
           </div>
         </section>
@@ -151,6 +151,10 @@
           <div class="action-bar">
             <div class="action-controls">
               <span class="action-hint">選択したシートを、読みやすい形に整えます</span>
+              <label class="checkbox-label">
+                <input type="checkbox" id="s2-clean">
+                <span>前回の出力を消してから実行</span>
+              </label>
               <details class="advanced-settings">
                 <summary>詳細設定</summary>
                 <div class="advanced-settings-body">
@@ -165,10 +169,6 @@
                   <label class="checkbox-label">
                     <input type="checkbox" id="s2-extract-images" checked>
                     <span>埋め込み画像を取り出す</span>
-                  </label>
-                  <label class="checkbox-label">
-                    <input type="checkbox" id="s2-clean">
-                    <span>前回の出力を消してから実行</span>
                   </label>
                   <input id="s2-sheet-filter" type="text" class="input-control input-compact" placeholder="シート名で絞る（任意）">
                 </div>
@@ -197,15 +197,15 @@
                 <option value="bedrock_claude">Claudeで生成（AWS Bedrock）</option>
                 <option value="openai_compatible">ローカルLLMで生成</option>
               </select>
+              <label class="checkbox-label">
+                <input type="checkbox" id="s3-clean">
+                <span>前回の出力を消してから実行</span>
+              </label>
               <details class="advanced-settings">
                 <summary>詳細設定</summary>
                 <div class="advanced-settings-body">
                   <input id="s3-book-filter" type="text" class="input-control input-compact" placeholder="ブック名で絞る（任意）">
                   <input id="s3-sheet-filter" type="text" class="input-control input-compact" placeholder="シート名で絞る（任意）">
-                  <label class="checkbox-label">
-                    <input type="checkbox" id="s3-clean">
-                    <span>前回の出力を消してから実行</span>
-                  </label>
                 </div>
               </details>
             </div>
@@ -228,15 +228,15 @@
           <div class="action-bar">
             <div class="action-controls">
               <span class="action-hint">生成したMarkdownに、元の内容が欠けていないか確かめます</span>
+              <label class="checkbox-label">
+                <input type="checkbox" id="s4-clean">
+                <span>前回の出力を消してから実行</span>
+              </label>
               <details class="advanced-settings">
                 <summary>詳細設定</summary>
                 <div class="advanced-settings-body">
                   <input id="s4-book-filter" type="text" class="input-control input-compact" placeholder="ブック名で絞る（任意）">
                   <input id="s4-sheet-filter" type="text" class="input-control input-compact" placeholder="シート名で絞る（任意）">
-                  <label class="checkbox-label">
-                    <input type="checkbox" id="s4-clean">
-                    <span>前回の出力を消してから実行</span>
-                  </label>
                 </div>
               </details>
             </div>

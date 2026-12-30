@@ -57,7 +57,16 @@ def test_ui_static_assets_and_overview(tmp_path: Path) -> None:
 
     # Stage 1 classifications are shown in plain Japanese, not raw enum values
     assert "文章・表が中心" in assets["/static/app.js"]
-    assert "ここから右をすべて外す" in assets["/static/app.js"]
+    assert "右をすべて外す" not in assets["/static/app.js"]
+    assert "ブック（選択不可）" in assets["/static/app.js"]
+    # The clean-output toggle stays visible, outside the folded settings
+    folded = "".join(
+        part.split("</details>")[0]
+        for part in r_index.text.split('class="advanced-settings"')[1:]
+    )
+    assert "-clean" not in folded
+    assert r_index.text.count("前回の出力を消してから実行") == 3
+
 
     r_ov = client.get("/api/overview")
     assert r_ov.status_code == 200
@@ -105,7 +114,7 @@ def test_ui_full_four_stage_workbench_workflow(dummy_suite, tmp_path: Path) -> N
     assert job1["status"] == "completed", job1
     run_id = job1["run_id"]
 
-    # 3. Inspect run detail & update Stage 1 sheet selection (simulating "右を除外" on 画面遷移図)
+    # 3. Inspect run detail & update Stage 1 sheet selection (deselecting 画面遷移図)
     r_detail = client.get(f"/api/runs/demo_ui/{run_id}")
     assert r_detail.status_code == 200
     inv = r_detail.json()["inventory"]
