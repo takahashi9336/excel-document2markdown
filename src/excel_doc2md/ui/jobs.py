@@ -13,6 +13,14 @@ from excel_doc2md.models import utc_now_iso
 JobStatus = Literal["queued", "running", "completed", "failed"]
 
 
+class JobConflictError(RuntimeError):
+    """Raised when a run already has an unfinished job."""
+
+    def __init__(self, active_stage: str) -> None:
+        super().__init__(f"{active_stage} is still running for this run")
+        self.active_stage = active_stage
+
+
 @dataclass
 class JobRecord:
     """Lifecycle and outcome metadata for one UI-triggered pipeline job."""
@@ -63,6 +71,9 @@ class JobManager:
         job_id = uuid.uuid4().hex[:12]
         record = JobRecord(job_id=job_id, stage=stage, project=project, run_id=run_id)
         with self._lock:
+            active = self._active_stage_locked(project, run_id)
+            if active is not None:
+                raise JobConflictError(active)
             self._jobs[job_id] = record
             self._order.append(job_id)
             while len(self._order) > self._max_history:
@@ -88,6 +99,20 @@ class JobManager:
         thread = threading.Thread(target=_worker, name=f"ui-job-{job_id}", daemon=True)
         thread.start()
         return record
+
+    def _active_stage_locked(self, project: str, run_id: str) -> str | None:
+        for rec in self._jobs.values():
+            if (rec.project, rec.run_id) == (project, run_id) and rec.status in {
+                "queued",
+                "running",
+            }:
+                return rec.stage
+        return None
+
+    def active_stage(self, project: str, run_id: str) -> str | None:
+        """Return the stage currently queued or running for a run, if any."""
+        with self._lock:
+            return self._active_stage_locked(project, run_id)
 
     def get(self, job_id: str) -> JobRecord | None:
         with self._lock:

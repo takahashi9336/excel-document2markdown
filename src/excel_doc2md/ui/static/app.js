@@ -17,6 +17,7 @@
     activeStage: "stage1",
     activeJobId: null,
     pollTimer: null,
+    runningJob: null, // job currently being polled; run buttons are locked meanwhile
 
     // Stage 1 pending selection edits: Map<`${book_id}::${sheet_index}`, boolean>
     s1Pending: new Map(),
@@ -52,7 +53,12 @@
       payload = { detail: text };
     }
     if (!resp.ok) {
-      throw new Error(payload.detail || "HTTP " + resp.status);
+      const detail = payload.detail;
+      const err = new Error(
+        (typeof detail === "string" ? detail : detail && detail.message) || "HTTP " + resp.status
+      );
+      err.detail = detail;
+      throw err;
     }
     return payload;
   }
@@ -66,6 +72,19 @@
     el.className = "banner-area " + (type || "info");
     el.textContent = msg;
     el.classList.remove("hidden");
+  }
+
+  /** Ask before dropping unsaved Markdown edits. Returns false when the user keeps them. */
+  function confirmDiscardEdits() {
+    return !state.s3Dirty || confirm("未保存の Markdown 編集があります。破棄して続けますか？");
+  }
+
+  function isActiveRun(job) {
+    return Boolean(
+      state.activeRun &&
+        state.activeRun.project === job.project &&
+        state.activeRun.run_id === job.run_id
+    );
   }
 
   function assetBaseUrl(project, runId, bookSlug) {
@@ -237,6 +256,7 @@
   }
 
   async function selectRun(project, runId) {
+    if (!confirmDiscardEdits()) return false;
     state.activeRun = { project, run_id: runId };
     state.s1Pending.clear();
     state.s2Selected = null;
@@ -247,6 +267,7 @@
     state.s4SelectedKey = null;
     renderRunsList();
     await loadRunDetail();
+    return true;
   }
 
   async function loadRunDetail() {
@@ -327,7 +348,11 @@
       ? s2.summary.sheets_preprocessed + "シート完了"
       : "未実行";
     $("step-sub-stage3").textContent = s3
-      ? (s3.summary.mode || "") + " (済 " + (s3.summary.success || s3.summary.exported || 0) + ")"
+      ? (s3.summary.mode || "") +
+        " (済 " +
+        (s3.summary.success || s3.summary.exported || 0) +
+        (s3.summary.failed ? " / 失敗 " + s3.summary.failed : "") +
+        ")"
       : "未実行";
     $("step-sub-stage4").textContent = s4
       ? "PASS " + (s4.summary.PASS || 0) + " / WARN " + (s4.summary.WARN || 0) + " / FAIL " + (s4.summary.FAIL || 0)
@@ -346,8 +371,37 @@
 
   // ==================== Background Job Polling ====================
 
+  function setJobRunning(job) {
+    state.runningJob = job;
+    ["stage1", "stage2", "stage3", "stage4"].forEach((st) => {
+      $("btn-run-" + st).disabled = Boolean(job);
+    });
+    syncEditorState();
+  }
+
+  /** Banner for a finished job; Stage 3 can "complete" with per-sheet LLM failures. */
+  function showJobResult(job) {
+    const stage = job.stage.toUpperCase();
+    const r = job.result || {};
+    if (job.stage === "stage3" && r.failed > 0) {
+      const first = (r.errors && r.errors[0]) || {};
+      showBanner(
+        stage + ": " + r.total + "シート中 " + r.failed + "シートの生成に失敗しました。" +
+          "失敗したシートに前回の Markdown がある場合は、それが残っています。原因（" +
+          (first.sheet_name || "") + "）: " + (first.error || "unknown"),
+        r.success > 0 ? "warn" : "error"
+      );
+    } else if (job.stage === "stage3" && r.total === 0) {
+      showBanner(stage + ": 対象シートがありませんでした。絞り込み条件を確認してください。", "warn");
+    } else {
+      showBanner(stage + " が完了しました。", "success");
+    }
+  }
+
   function startJobPolling(job, onComplete) {
     state.activeJobId = job.job_id;
+    showBanner("");
+    setJobRunning(job);
     const pill = $("job-status-pill");
     const spinner = $("job-spinner");
     const text = $("job-status-text");
@@ -363,11 +417,16 @@
           clearInterval(state.pollTimer);
           state.pollTimer = null;
           pill.classList.add("hidden");
-          showBanner(cur.stage.toUpperCase() + " が完了しました。", "success");
-          if (onComplete) await onComplete(cur);
+          showJobResult(cur);
+          try {
+            if (onComplete) await onComplete(cur);
+          } finally {
+            setJobRunning(null);
+          }
         } else if (cur.status === "failed") {
           clearInterval(state.pollTimer);
           state.pollTimer = null;
+          setJobRunning(null);
           spinner.classList.add("hidden");
           pill.classList.add("failed");
           text.textContent = cur.stage.toUpperCase() + " 失敗";
@@ -376,6 +435,7 @@
       } catch (err) {
         clearInterval(state.pollTimer);
         state.pollTimer = null;
+        setJobRunning(null);
         pill.classList.add("hidden");
         showBanner("ジョブ状態取得エラー: " + err.message, "error");
       }
@@ -1025,11 +1085,9 @@
       '" data-view="preview">プレビューのみ</button>' +
       "</div>" +
       '<div class="action-buttons">' +
-      (state.s3Dirty ? '<span class="badge badge-WARN">未保存</span>' : "") +
+      '<span id="s3-dirty-badge" class="badge badge-WARN hidden">未保存</span>' +
       (editable
-        ? '<button id="btn-s3-save" class="btn btn-primary btn-xs"' +
-          (state.s3Dirty ? "" : " disabled") +
-          ">保存 (Ctrl+S)</button>"
+        ? '<button id="btn-s3-save" class="btn btn-primary btn-xs">保存 (Ctrl+S)</button>'
         : '<span class="badge badge-exclude">閲覧専用</span>') +
       '<button id="btn-s3-goto-s4" class="btn btn-secondary btn-xs">Stage 4 検品へ →</button>' +
       "</div></div>" +
@@ -1052,9 +1110,7 @@
     // Bind events
     container.querySelectorAll(".s3-tree-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        if (state.s3Dirty && !confirm("未保存の編集があります。破棄して別シートを開きますか？")) {
-          return;
-        }
+        if (!confirmDiscardEdits()) return;
         state.s3Dirty = false;
         state.s3Selected = {
           book_slug: btn.dataset.book,
@@ -1080,11 +1136,8 @@
     if (textarea && editable) {
       textarea.addEventListener("input", () => {
         state.s3Data.content = textarea.value;
-        if (!state.s3Dirty) {
-          state.s3Dirty = true;
-          const saveBtn = $("btn-s3-save");
-          if (saveBtn) saveBtn.disabled = false;
-        }
+        state.s3Dirty = true;
+        syncEditorState();
         const previewEl = $("md-preview-output");
         if (previewEl) {
           previewEl.innerHTML = renderMarkdown(textarea.value, imgBase);
@@ -1102,7 +1155,7 @@
     container.querySelectorAll(".asset-chip").forEach((chip) => {
       chip.addEventListener("click", () => {
         const ta = $("md-editor-textarea");
-        if (!ta || !editable) return;
+        if (!ta || ta.readOnly) return;
         const snippet = "![図](./assets/" + chip.dataset.asset + ")";
         const start = ta.selectionStart || 0;
         const end = ta.selectionEnd || 0;
@@ -1118,6 +1171,20 @@
 
     const gotoS4 = $("btn-s3-goto-s4");
     if (gotoS4) gotoS4.addEventListener("click", () => switchStage("stage4"));
+    syncEditorState();
+  }
+
+  /** Reflect dirty / regenerating state without re-rendering, so caret and scroll survive. */
+  function syncEditorState() {
+    const editable = Boolean(state.s3Data && state.s3Data.editable);
+    const job = state.runningJob;
+    const regenerating = Boolean(job && job.stage === "stage3" && isActiveRun(job));
+    const badge = $("s3-dirty-badge");
+    if (badge) badge.classList.toggle("hidden", !state.s3Dirty);
+    const saveBtn = $("btn-s3-save");
+    if (saveBtn) saveBtn.disabled = !state.s3Dirty || regenerating;
+    const textarea = $("md-editor-textarea");
+    if (textarea) textarea.readOnly = !editable || regenerating;
   }
 
   async function loadStage3Sheet(bookSlug, sheetSlug, kind) {
@@ -1146,6 +1213,8 @@
   async function saveStage3Markdown() {
     if (!state.activeRun || !state.s3Data || !state.s3Data.editable) return;
     const { project, run_id } = state.activeRun;
+    const doc = state.s3Data;
+    const content = doc.content;
     try {
       const res = await apiJson(
         "/api/runs/" +
@@ -1157,15 +1226,16 @@
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            book_slug: state.s3Data.book_slug,
-            sheet_slug: state.s3Data.sheet_slug,
-            content: state.s3Data.content,
+            book_slug: doc.book_slug,
+            sheet_slug: doc.sheet_slug,
+            content,
           }),
         }
       );
-      state.s3Dirty = false;
+      // Keep the dirty flag if the user typed more, or moved on, while the save was in flight
+      if (state.s3Data === doc && doc.content === content) state.s3Dirty = false;
       showBanner("保存しました: " + res.path + " (" + res.bytes + " bytes)", "success");
-      renderStage3();
+      syncEditorState();
     } catch (err) {
       showBanner("Markdown 保存エラー: " + err.message, "error");
     }
@@ -1372,6 +1442,8 @@
 
     container.querySelectorAll(".btn-jump-s3").forEach((btn) => {
       btn.addEventListener("click", async () => {
+        if (!confirmDiscardEdits()) return;
+        state.s3Dirty = false;
         state.s3Selected = {
           book_slug: btn.dataset.book,
           sheet_slug: btn.dataset.sheet,
@@ -1404,8 +1476,7 @@
       });
       startJobPolling(job, async (done) => {
         await loadOverview(true);
-        await selectRun(done.project, done.run_id);
-        switchStage("stage1");
+        if (await selectRun(done.project, done.run_id)) switchStage("stage1");
       });
     } catch (err) {
       showBanner("Stage 1 開始エラー: " + err.message, "error");
@@ -1436,9 +1507,11 @@
           }),
         }
       );
-      startJobPolling(job, async () => {
-        state.s2Selected = null;
-        state.s2Data = null;
+      startJobPolling(job, async (done) => {
+        if (isActiveRun(done)) {
+          state.s2Selected = null;
+          state.s2Data = null;
+        }
         await loadOverview(true);
       });
     } catch (err) {
@@ -1447,6 +1520,11 @@
   }
 
   async function runStage3Click() {
+    if (!confirmDiscardEdits()) return;
+    await startStage3(false);
+  }
+
+  async function startStage3(overwriteEdited) {
     if (!state.activeRun) {
       showBanner("先にランを選択してください。", "warn");
       return;
@@ -1463,16 +1541,29 @@
             book_filter: $("s3-book-filter").value.trim() || null,
             sheet_filter: $("s3-sheet-filter").value.trim() || null,
             clean: $("s3-clean").checked,
+            overwrite_edited: overwriteEdited,
           }),
         }
       );
-      startJobPolling(job, async () => {
-        state.s3Selected = null;
-        state.s3Data = null;
-        state.s3Dirty = false;
+      state.s3Dirty = false;
+      startJobPolling(job, async (done) => {
+        if (isActiveRun(done)) {
+          state.s3Selected = null;
+          state.s3Data = null;
+          state.s3Dirty = false;
+        }
         await loadOverview(true);
       });
     } catch (err) {
+      if (err.detail && err.detail.code === "manual_edits_exist") {
+        const ok = confirm(
+          err.message +
+            "\n続けると手動編集は失われます。上書きして実行しますか？\n\n・" +
+            err.detail.sheets.join("\n・")
+        );
+        if (ok) await startStage3(true);
+        return;
+      }
       showBanner("Stage 3 開始エラー: " + err.message, "error");
     }
   }
@@ -1496,8 +1587,8 @@
           }),
         }
       );
-      startJobPolling(job, async () => {
-        state.s4SelectedKey = null;
+      startJobPolling(job, async (done) => {
+        if (isActiveRun(done)) state.s4SelectedKey = null;
         await loadOverview(true);
       });
     } catch (err) {
@@ -1554,6 +1645,10 @@
     $("btn-run-stage2").addEventListener("click", runStage2Click);
     $("btn-run-stage3").addEventListener("click", runStage3Click);
     $("btn-run-stage4").addEventListener("click", runStage4Click);
+
+    window.addEventListener("beforeunload", (ev) => {
+      if (state.s3Dirty) ev.preventDefault();
+    });
 
     loadOverview(false);
   }

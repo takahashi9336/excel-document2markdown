@@ -116,6 +116,7 @@ workspace/
             │           └── 01_<sheet_slug>.source.json # Stage 4検品用の抽出正本（セル座標/図形ID/画像情報）
             ├── stage3/
             │   ├── llm_run_log.json      # プロバイダ・モデル・トークン使用量・処理時間・エラー記録
+            │   ├── manual_edits.json     # Web UI で手動保存した Markdown の台帳（book_slug/sheet_slug/sha256/saved_at）。再実行時の上書き確認用
             │   ├── prompts_dump/         # export_onlyモード時（またはデバッグ時）の投入プロンプト
             │   │   └── <book_slug>/
             │   │       ├── assets/       # 埋め込み画像コピー（プレビュー・手動編集用）
