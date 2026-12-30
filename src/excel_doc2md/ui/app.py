@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import zipfile
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -20,6 +21,9 @@ from excel_doc2md.models import (
     InventoryReport,
     LLMMode,
     LLMRunLog,
+    ManualEditEntry,
+    ManualEditLog,
+    SheetPreprocessSummary,
     SheetSourceDocument,
 )
 from excel_doc2md.stage1_inventory import run_stage1
@@ -27,7 +31,7 @@ from excel_doc2md.stage1_inventory.reporter import write_inventory_outputs
 from excel_doc2md.stage2_preprocess import run_stage2
 from excel_doc2md.stage3_reconstruct import run_stage3
 from excel_doc2md.stage4_verify import run_stage4
-from excel_doc2md.ui.jobs import JobManager
+from excel_doc2md.ui.jobs import JobConflictError, JobManager
 from excel_doc2md.utils.sanitize import read_text_utf8, sanitize_slug, write_text_utf8
 from excel_doc2md.utils.workspace import (
     create_run_dir,
@@ -72,6 +76,7 @@ class Stage3Request(BaseModel):
     book_filter: str | None = None
     sheet_filter: str | None = None
     clean: bool = False
+    overwrite_edited: bool = False
 
 
 class Stage3SaveMarkdownRequest(BaseModel):
@@ -142,6 +147,67 @@ def _discover_stage2_metas(run_dir: Path) -> list[BookMeta]:
     return [BookMeta.model_validate_json(read_text_utf8(mf)) for mf in meta_files]
 
 
+def _select_sheets(
+    metas: list[BookMeta],
+    book_filter: str | None,
+    sheet_filter: str | None,
+) -> list[tuple[BookMeta, SheetPreprocessSummary]]:
+    """Resolve UI filters with the same matching rules as run_stage3 / run_stage4."""
+    return [
+        (meta, sheet)
+        for meta in metas
+        if not book_filter
+        or book_filter in meta.relative_path
+        or book_filter in meta.book_slug
+        or book_filter == meta.book_id
+        for sheet in meta.sheets
+        if not sheet_filter
+        or sheet_filter in sheet.sheet_name
+        or sheet_filter == sheet.sheet_slug
+    ]
+
+
+def _manual_edits_path(run_dir: Path) -> Path:
+    return run_dir / "stage3" / "manual_edits.json"
+
+
+def _live_manual_edits(run_dir: Path) -> list[ManualEditEntry]:
+    """Return hand edits whose Markdown file has not been regenerated or removed since."""
+    path = _manual_edits_path(run_dir)
+    if not path.is_file():
+        return []
+    log = ManualEditLog.model_validate_json(read_text_utf8(path))
+    md_root = run_dir / "stage3" / "markdown"
+    live: list[ManualEditEntry] = []
+    for entry in log.entries:
+        md_file = _safe_child(md_root, entry.book_slug, f"{entry.sheet_slug}.md")
+        if (
+            md_file.is_file()
+            and hashlib.sha256(md_file.read_bytes()).hexdigest() == entry.sha256
+        ):
+            live.append(entry)
+    return live
+
+
+def _record_manual_edit(run_dir: Path, book_slug: str, sheet_slug: str, md_file: Path) -> None:
+    entries = [
+        e
+        for e in _live_manual_edits(run_dir)
+        if (e.book_slug, e.sheet_slug) != (book_slug, sheet_slug)
+    ]
+    entries.append(
+        ManualEditEntry(
+            book_slug=book_slug,
+            sheet_slug=sheet_slug,
+            sha256=hashlib.sha256(md_file.read_bytes()).hexdigest(),
+        )
+    )
+    write_text_utf8(
+        _manual_edits_path(run_dir),
+        ManualEditLog(entries=entries).model_dump_json(indent=2) + "\n",
+    )
+
+
 def _list_book_assets(run_dir: Path, book_slug: str) -> list[str]:
     names: set[str] = set()
     candidates = [
@@ -169,6 +235,16 @@ def create_app(
         docs_url="/api/docs",
     )
     jobs = JobManager()
+
+    @app.exception_handler(JobConflictError)
+    def _job_conflict(_request: Request, exc: JobConflictError) -> JSONResponse:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "detail": f"このランでは {exc.active_stage.upper()} を実行中です。"
+                "完了してから操作してください。"
+            },
+        )
 
     def _load_cfg(extra_overrides: dict[str, Any] | None = None) -> PipelineConfig:
         merged: dict[str, Any] = {}
@@ -543,6 +619,30 @@ def create_app(
         cfg = _load_cfg()
         run_dir = _resolve_run(project, run_id, cfg)
 
+        if not req.overwrite_edited:
+            metas = _discover_stage2_metas(run_dir)
+            names = {(m.book_slug, s.sheet_slug): s.sheet_name for m in metas for s in m.sheets}
+            targets = {
+                (m.book_slug, s.sheet_slug)
+                for m, s in _select_sheets(metas, req.book_filter, req.sheet_filter)
+            }
+            # clean wipes stage3/ entirely; otherwise only LLM modes rewrite the targeted Markdown
+            at_risk = [
+                names.get((e.book_slug, e.sheet_slug), e.sheet_slug)
+                for e in _live_manual_edits(run_dir)
+                if req.clean
+                or (req.mode != "export_only" and (e.book_slug, e.sheet_slug) in targets)
+            ]
+            if at_risk:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "manual_edits_exist",
+                        "message": f"手動で編集した Markdown が {len(at_risk)} 件あります。",
+                        "sheets": at_risk,
+                    },
+                )
+
         def _task() -> dict[str, Any]:
             run_log, _ = run_stage3(
                 run_dir,
@@ -558,6 +658,11 @@ def create_app(
                 "success": sum(1 for e in run_log.entries if e.status == "success"),
                 "exported": sum(1 for e in run_log.entries if e.status == "exported"),
                 "failed": sum(1 for e in run_log.entries if e.status == "failed"),
+                "errors": [
+                    {"sheet_name": e.sheet_name, "error": e.error}
+                    for e in run_log.entries
+                    if e.status == "failed"
+                ],
             }
 
         job = jobs.submit(stage="stage3", project=project, run_id=run_id, fn=_task)
@@ -604,10 +709,13 @@ def create_app(
     ) -> dict[str, Any]:
         cfg = _load_cfg()
         run_dir = _resolve_run(project, run_id, cfg)
+        if jobs.active_stage(project, run_id) == "stage3":
+            raise JobConflictError("stage3")
         md_root = run_dir / "stage3" / "markdown"
         target = _safe_child(md_root, req.book_slug, f"{req.sheet_slug}.md")
         target.parent.mkdir(parents=True, exist_ok=True)
         write_text_utf8(target, req.content)
+        _record_manual_edit(run_dir, req.book_slug, req.sheet_slug, target)
         return {
             "saved": True,
             "path": target.relative_to(run_dir).as_posix(),
@@ -670,6 +778,23 @@ def create_app(
     def trigger_stage4(project: str, run_id: str, req: Stage4Request) -> dict[str, Any]:
         cfg = _load_cfg()
         run_dir = _resolve_run(project, run_id, cfg)
+
+        active = jobs.active_stage(project, run_id)
+        if active is not None:
+            raise JobConflictError(active)
+        md_root = run_dir / "stage3" / "markdown"
+        targets = _select_sheets(
+            _discover_stage2_metas(run_dir), req.book_filter, req.sheet_filter
+        )
+        if not any(
+            (md_root / m.book_slug / f"{s.sheet_slug}.md").is_file() for m, s in targets
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="検品対象の Markdown がありません。Stage 3 を bedrock_claude または "
+                "openai_compatible モードで実行してください"
+                "（export_only はプロンプトを出力するだけで Markdown を生成しません）。",
+            )
 
         def _task() -> dict[str, Any]:
             report, _, _ = run_stage4(

@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import io
+import shutil
+import threading
 import time
 import zipfile
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+from excel_doc2md.stage3_reconstruct import runner as stage3_runner
+from excel_doc2md.stage3_reconstruct.providers import LLMProvider, LLMResponse
 from excel_doc2md.ui import create_app
 
 
@@ -214,3 +219,126 @@ def test_ui_full_four_stage_workbench_workflow(dummy_suite, tmp_path: Path) -> N
         params={"book_slug": "../../etc", "sheet_slug": "passwd", "kind": "markdown"},
     )
     assert r_bad.status_code == 400
+
+
+class _FakeProvider(LLMProvider):
+    provider_name = "fake"
+    model_name = "fake-model"
+
+    def __init__(self) -> None:
+        self.fail = False
+        self.gate = threading.Event()
+        self.gate.set()
+
+    def generate(self, system_prompt, user_prompt, *, max_output_tokens, temperature):
+        assert self.gate.wait(10)
+        if self.fail:
+            raise ValueError("connection refused")
+        return LLMResponse(content="# generated", model=self.model_name)
+
+
+@pytest.fixture
+def stage2_run(dummy_suite, tmp_path: Path, monkeypatch):
+    """A UI client with Stage 1-2 done and Stage 3 wired to an in-memory fake LLM."""
+    in_dir = tmp_path / "input" / "demo"
+    in_dir.mkdir(parents=True)
+    shutil.copy2(dummy_suite.main_xlsx, in_dir / "spec.xlsx")
+    fake = _FakeProvider()
+    monkeypatch.setattr(stage3_runner, "create_provider", lambda *a, **k: fake)
+    client = TestClient(
+        create_app(
+            config_overrides={
+                "paths": {
+                    "input_dir": (tmp_path / "input").as_posix(),
+                    "output_dir": (tmp_path / "output").as_posix(),
+                },
+                "stage3": {"retry_max_attempts": 1},
+            }
+        )
+    )
+    job = client.post("/api/runs/stage1", json={"project": "demo"}).json()
+    _wait_job(client, job["job_id"])
+    base = f"/api/runs/demo/{job['run_id']}"
+    _wait_job(client, client.post(f"{base}/stage2", json={}).json()["job_id"])
+    book = client.get(base).json()["stage2_books"][0]
+    return client, base, book, fake
+
+
+def _run_stage3(client: TestClient, base: str, **body) -> dict:
+    res = client.post(f"{base}/stage3", json={"mode": "openai_compatible", **body})
+    assert res.status_code == 200, res.text
+    return _wait_job(client, res.json()["job_id"])
+
+
+def test_stage4_requires_generated_markdown(stage2_run) -> None:
+    client, base, _book, _fake = stage2_run
+    _run_stage3(client, base, mode="export_only")
+
+    res = client.post(f"{base}/stage4", json={})
+    assert res.status_code == 409
+    assert "export_only" in res.json()["detail"]
+
+    _run_stage3(client, base)
+    assert client.post(f"{base}/stage4", json={}).status_code == 200
+
+
+def test_running_job_blocks_other_stages_and_saves(stage2_run) -> None:
+    client, base, book, fake = stage2_run
+    _run_stage3(client, base)
+    fake.gate.clear()
+    job = client.post(f"{base}/stage3", json={"mode": "openai_compatible"}).json()
+    try:
+        for stage in ("stage2", "stage3", "stage4"):
+            res = client.post(f"{base}/{stage}", json={})
+            assert res.status_code == 409, stage
+            assert "STAGE3" in res.json()["detail"]
+        save = {
+            "book_slug": book["book_slug"],
+            "sheet_slug": book["sheets"][0]["sheet_slug"],
+            "content": "x",
+        }
+        assert client.put(f"{base}/stage3/sheet", json=save).status_code == 409
+    finally:
+        fake.gate.set()
+    _wait_job(client, job["job_id"])
+    assert client.post(f"{base}/stage4", json={}).status_code == 200
+
+
+def test_stage3_job_reports_sheet_failures(stage2_run) -> None:
+    client, base, _book, fake = stage2_run
+    fake.fail = True
+    result = _run_stage3(client, base)["result"]
+    assert result["failed"] == result["total"] > 0
+    assert len(result["errors"]) == result["failed"]
+    assert "connection refused" in result["errors"][0]["error"]
+
+
+def test_stage3_rerun_protects_manual_edits(stage2_run) -> None:
+    client, base, book, _fake = stage2_run
+    _run_stage3(client, base)
+    edited, other = book["sheets"][:2]
+    ref = {"book_slug": book["book_slug"], "sheet_slug": edited["sheet_slug"]}
+
+    def content() -> str:
+        return client.get(f"{base}/stage3/sheet", params=ref).json()["content"]
+
+    res = client.put(f"{base}/stage3/sheet", json={**ref, "content": "HAND\n"})
+    assert res.status_code == 200
+
+    # Blocked whenever the edited file would be rewritten or wiped
+    for body in ({"mode": "openai_compatible"}, {"mode": "export_only", "clean": True}):
+        res = client.post(f"{base}/stage3", json=body)
+        assert res.status_code == 409, body
+        assert res.json()["detail"]["code"] == "manual_edits_exist"
+        assert res.json()["detail"]["sheets"] == [edited["sheet_name"]]
+    assert content() == "HAND\n"
+
+    # Runs that leave the edited file alone go through without asking
+    _run_stage3(client, base, mode="export_only")
+    _run_stage3(client, base, sheet_filter=other["sheet_slug"])
+    assert content() == "HAND\n"
+
+    # An explicit overwrite regenerates it, after which it is no longer a manual edit
+    _run_stage3(client, base, overwrite_edited=True)
+    assert content() == "# generated\n"
+    _run_stage3(client, base)

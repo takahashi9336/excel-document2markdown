@@ -217,6 +217,26 @@ class LLMRunLog(BaseModel):
     entries: list[SheetLLMRunEntry] = Field(default_factory=list)
 
 
+class ManualEditEntry(BaseModel):
+    """One Markdown file saved by hand from the Web UI."""
+
+    book_slug: str
+    sheet_slug: str
+    sha256: str
+    saved_at: str = Field(default_factory=utc_now_iso)
+
+
+class ManualEditLog(BaseModel):
+    """Hand-edited Markdown ledger (stage3/manual_edits.json).
+
+    An entry only counts as a live edit while the file still matches ``sha256``;
+    regenerating the sheet changes the file and thereby retires the entry.
+    """
+
+    schema_version: str = SCHEMA_VERSION
+    entries: list[ManualEditEntry] = Field(default_factory=list)
+
+
 # =============================================================================
 # Stage 4: Verification & Quality Audit Models
 # =============================================================================
