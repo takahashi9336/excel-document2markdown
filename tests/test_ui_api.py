@@ -44,9 +44,20 @@ def test_ui_static_assets_and_overview(tmp_path: Path) -> None:
     assert r_index.status_code == 200
     assert "excel-document2markdown" in r_index.text
 
+    # Secondary options are folded away and labels avoid CLI jargon
+    assert r_index.text.count('class="advanced-settings"') == 4
+    assert "--clean" not in r_index.text
+    assert "プロンプトだけ出す（外部送信なし）" in r_index.text
+
+    assets = {}
     for asset in ("/static/styles.css", "/static/md_preview.js", "/static/app.js"):
         r_asset = client.get(asset)
         assert r_asset.status_code == 200, asset
+        assets[asset] = r_asset.text
+
+    # Stage 1 classifications are shown in plain Japanese, not raw enum values
+    assert "文章・表が中心" in assets["/static/app.js"]
+    assert "ここから右をすべて外す" in assets["/static/app.js"]
 
     r_ov = client.get("/api/overview")
     assert r_ov.status_code == 200

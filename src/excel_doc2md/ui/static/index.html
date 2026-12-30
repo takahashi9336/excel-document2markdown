@@ -47,7 +47,7 @@
             <h2>案件・ファイル投入</h2>
           </div>
           <div class="field-group">
-            <label for="project-select">既存案件 (`workspace/input`)</label>
+            <label for="project-select">既存の案件</label>
             <select id="project-select" class="input-control"></select>
           </div>
           <div class="field-group">
@@ -64,7 +64,7 @@
 
         <section class="sidebar-section sidebar-runs">
           <div class="sidebar-heading">
-            <h2>実行履歴 (`output`)</h2>
+            <h2>実行履歴</h2>
             <span id="runs-count" class="count-tag">0</span>
           </div>
           <div id="runs-list" class="runs-list"></div>
@@ -116,15 +116,21 @@
                 <input type="checkbox" id="s1-convert-legacy">
                 <span>.xls / .xlsb 自動変換</span>
               </label>
-              <select id="s1-converter-backend" class="input-control input-compact" title="変換バックエンド">
-                <option value="auto">自動 (LibreOffice / Excel COM)</option>
-                <option value="excel_com">Windows Excel COM</option>
-                <option value="libreoffice">LibreOffice (soffice)</option>
-              </select>
-              <label class="checkbox-label">
-                <input type="checkbox" id="s1-snapshot-input">
-                <span>入力スナップショット保存</span>
-              </label>
+              <details class="advanced-settings">
+                <summary>詳細設定</summary>
+                <div class="advanced-settings-body">
+                  <label class="inline-label" for="s1-converter-backend">変換方法</label>
+                  <select id="s1-converter-backend" class="input-control input-compact">
+                    <option value="auto">自動で選ぶ</option>
+                    <option value="excel_com">WindowsのExcelを使う</option>
+                    <option value="libreoffice">LibreOfficeを使う</option>
+                  </select>
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="s1-snapshot-input">
+                    <span>入力ファイルを控えとして保存</span>
+                  </label>
+                </div>
+              </details>
             </div>
             <div class="action-buttons">
               <button id="btn-run-stage1" class="btn btn-primary">Stage 1 実行（新規ラン）</button>
@@ -144,23 +150,29 @@
         <section id="panel-stage2" class="stage-panel">
           <div class="action-bar">
             <div class="action-controls">
-              <label class="checkbox-label" title="変更履歴コメントがノイズになる設計書ではオフにできます">
-                <input type="checkbox" id="s2-extract-comments" checked>
-                <span>セルコメント抽出</span>
-              </label>
-              <label class="checkbox-label">
-                <input type="checkbox" id="s2-exclude-strike" checked>
-                <span>取り消し線除外</span>
-              </label>
-              <label class="checkbox-label">
-                <input type="checkbox" id="s2-extract-images" checked>
-                <span>埋め込み画像抽出</span>
-              </label>
-              <label class="checkbox-label">
-                <input type="checkbox" id="s2-clean">
-                <span>既存出力を掃除 (--clean)</span>
-              </label>
-              <input id="s2-sheet-filter" type="text" class="input-control input-compact" placeholder="シート名フィルタ（任意）">
+              <span class="action-hint">選択したシートを、読みやすい形に整えます</span>
+              <details class="advanced-settings">
+                <summary>詳細設定</summary>
+                <div class="advanced-settings-body">
+                  <label class="checkbox-label" title="変更履歴コメントがノイズになる設計書ではオフにできます">
+                    <input type="checkbox" id="s2-extract-comments" checked>
+                    <span>セルコメントを取り込む</span>
+                  </label>
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="s2-exclude-strike" checked>
+                    <span>取り消し線の文字を除く</span>
+                  </label>
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="s2-extract-images" checked>
+                    <span>埋め込み画像を取り出す</span>
+                  </label>
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="s2-clean">
+                    <span>前回の出力を消してから実行</span>
+                  </label>
+                  <input id="s2-sheet-filter" type="text" class="input-control input-compact" placeholder="シート名で絞る（任意）">
+                </div>
+              </details>
             </div>
             <div class="action-buttons">
               <button id="btn-run-stage2" class="btn btn-primary">Stage 2 実行</button>
@@ -179,18 +191,23 @@
         <section id="panel-stage3" class="stage-panel">
           <div class="action-bar">
             <div class="action-controls">
-              <label class="inline-label" for="s3-mode">モード</label>
+              <label class="inline-label" for="s3-mode">生成方法</label>
               <select id="s3-mode" class="input-control input-compact">
-                <option value="export_only">export_only（プロンプト出力のみ・安全）</option>
-                <option value="bedrock_claude">bedrock_claude（AWS Bedrock Claude）</option>
-                <option value="openai_compatible">openai_compatible（ローカルLLM）</option>
+                <option value="export_only">プロンプトだけ出す（外部送信なし）</option>
+                <option value="bedrock_claude">Claudeで生成（AWS Bedrock）</option>
+                <option value="openai_compatible">ローカルLLMで生成</option>
               </select>
-              <input id="s3-book-filter" type="text" class="input-control input-compact" placeholder="ブック絞り込み（任意）">
-              <input id="s3-sheet-filter" type="text" class="input-control input-compact" placeholder="シート絞り込み（任意）">
-              <label class="checkbox-label">
-                <input type="checkbox" id="s3-clean">
-                <span>--clean</span>
-              </label>
+              <details class="advanced-settings">
+                <summary>詳細設定</summary>
+                <div class="advanced-settings-body">
+                  <input id="s3-book-filter" type="text" class="input-control input-compact" placeholder="ブック名で絞る（任意）">
+                  <input id="s3-sheet-filter" type="text" class="input-control input-compact" placeholder="シート名で絞る（任意）">
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="s3-clean">
+                    <span>前回の出力を消してから実行</span>
+                  </label>
+                </div>
+              </details>
             </div>
             <div class="action-buttons">
               <a id="btn-s3-zip" class="btn btn-secondary hidden" href="#" download>Markdown 一括ZIP</a>
@@ -210,12 +227,18 @@
         <section id="panel-stage4" class="stage-panel">
           <div class="action-bar">
             <div class="action-controls">
-              <input id="s4-book-filter" type="text" class="input-control input-compact" placeholder="ブック絞り込み（任意）">
-              <input id="s4-sheet-filter" type="text" class="input-control input-compact" placeholder="シート絞り込み（任意）">
-              <label class="checkbox-label">
-                <input type="checkbox" id="s4-clean">
-                <span>--clean</span>
-              </label>
+              <span class="action-hint">生成したMarkdownに、元の内容が欠けていないか確かめます</span>
+              <details class="advanced-settings">
+                <summary>詳細設定</summary>
+                <div class="advanced-settings-body">
+                  <input id="s4-book-filter" type="text" class="input-control input-compact" placeholder="ブック名で絞る（任意）">
+                  <input id="s4-sheet-filter" type="text" class="input-control input-compact" placeholder="シート名で絞る（任意）">
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="s4-clean">
+                    <span>前回の出力を消してから実行</span>
+                  </label>
+                </div>
+              </details>
             </div>
             <div class="action-buttons">
               <button id="btn-run-stage4" class="btn btn-primary">Stage 4 検品実行</button>
