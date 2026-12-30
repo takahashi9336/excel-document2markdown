@@ -7,15 +7,15 @@ Excel方眼紙で作成された日本のシステム設計書類を、生成AI�
 1. **Stage 1（走査・棚卸し・シート仕分け）**: 対象フォルダ（または単一ファイル）内のブック・シート構成、保有オブジェクト（結合セル・図形・画像・コメント・非表示等）、および書式・色プロファイルを棚卸しし、処理対象を仕分けします。
 2. **Stage 2（ローカル完結の前処理）**: 空白行/列および方眼パディングの圧縮、`rowspan`/`colspan` 再計算、取り消し線（セル全体・部分リッチテキスト・図形内）除外、軽量セマンティック書式正規化、DrawingML XML からのオートシェイプ内テキスト抽出を行い、中間 HTML と検品用正本データ（`source.json`）を出力します。
 3. **Stage 3（LLMによるMarkdown再構成）**: `export_only`（中間出力停止・既定）、`bedrock_claude`（AWS Bedrock 経由の Claude）、`openai_compatible`（ローカル LLM 等の OpenAI 互換 API）を切り替え、1 シート = 1 Markdown + ブック目次 `INDEX.md` を生成します。
-4. **Stage 4（変換前後の欠落・省略検品）** *(実装予定)*: 英数識別子/数値の厳密照合・日本語キーワード網羅率・LLM 省略表現検知の 3 層チェックを行い、元セル/図形への逆引きが可能な検品レポートを出力します。
+4. **Stage 4（変換前後の欠落・省略検品）**: 英数識別子/数値の厳密照合・日本語キーワード網羅率（`sudachipy` / regex フォールバック）・LLM 省略表現検知の 3 層チェックを行い、元セル/図形への逆引きが可能な検品レポート（`audit_report.md` / `audit_report.json`）を出力します。
 
 詳細な設計とデータ契約は [`docs/architecture.md`](docs/architecture.md)、開発・機密保護ルールは [`AGENTS.md`](AGENTS.md) を参照してください。
 
 ---
 
-## ローカル検証クイックスタート（Stage 1〜3）
+## ローカル検証クイックスタート（Stage 1〜4）
 
-Python 3.11+ が必要です。Stage 1 / Stage 2 および Stage 3 の `export_only` モードは完全ローカル・オフラインで動作します。
+Python 3.11+ が必要です。Stage 1 / Stage 2 / Stage 4 および Stage 3 の `export_only` モードは完全ローカル・オフラインで動作します。
 
 ### 1. セットアップ
 
@@ -26,6 +26,7 @@ uv venv .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 # AWS Bedrock を使う場合: -e ".[bedrock,dev]"
 # ローカルLLM (OpenAI互換) を使う場合: -e ".[openai,dev]"
+# 日本語形態素解析 (sudachipy) も入れる場合: -e ".[ja,dev]" （または ".[all,dev]"）
 ```
 
 **標準 `venv` + `pip` を使う場合（Windows PowerShell 例）:**
@@ -53,13 +54,19 @@ excel-doc2md stage2 --project dummy
 # 4. Stage 3: 既定は安全な export_only（展開済みプロンプト出力で停止）
 excel-doc2md stage3 --project dummy
 
-#    AWS Bedrock Claude で実行する場合（.env / AWS_PROFILE 設定済みの環境）:
+#    AWS Bedrock Claude で実行する場合（.env / AWS_PROFILE / AWS_BEARER_TOKEN_BEDROCK 設定済みの環境）:
 #    excel-doc2md stage3 --project dummy --mode bedrock_claude
 #
 #    ローカルLLM (OpenAI互換) で実行する場合（.env で LOCAL_LLM_BASE_URL / LOCAL_LLM_MODEL 設定）:
 #    excel-doc2md stage3 --project dummy --mode openai_compatible
 
-# 5. 実行履歴（run_manifest.json）の一覧確認
+# 5. Stage 4: Stage 2 正本と Stage 3 Markdown を 3層ハイブリッド検品
+excel-doc2md stage4 --project dummy
+
+#    ※ Stage 1〜4 を 1 コマンドで一気通貫実行したい場合:
+#    excel-doc2md run --project dummy --mode bedrock_claude
+
+# 6. 実行履歴（run_manifest.json）の一覧確認
 excel-doc2md runs
 ```
 
@@ -80,15 +87,22 @@ excel-doc2md runs
    - シート分類（`text_table` / `hybrid` / `diagram_heavy` / `exclude` / `empty`）
    - ブック別の書式・色プロファイル（赤字・黄ハイライト・グレーアウト等の使われ方）
 4. 除外ルールや色ラベルを調整したい場合は、`config/project.local.yaml`（`.gitignore` 対象）を作成して `--config config/project.local.yaml` で渡すか、`stage1/inventory.json` の `selected` を直接編集します。
-5. Stage 2 を実行します（最新ランを自動解決します。過去ランを指定したい場合は `--run-id <run_id>`、特定ブック/シートだけ再実行したい場合は `--book` / `--sheet` を指定できます）：
+5. Stage 2 を実行します（最新ランを自動解決します。過去ランを指定したい場合は `--run-id <run_id>`、特定ブック/シートだけ再実行したい場合は `--book` / `--sheet` を組み合わせて指定できます）：
    ```bash
    excel-doc2md stage2 --project order_system
    ```
-6. `workspace/output/order_system/<run_id>/stage2/<相対パス>/sheets/` 配下の `*.html`（ブラウザで開いて表構造・結合・書式を確認可能）および `*.source.json`（取り消し線除外ログ・未キャッシュ数式警告）を確認します。
+6. `workspace/output/order_system/<run_id>/stage2/<相対パス>/sheets/` 配下の `*.html`（ブラウザで開いて表構造・結合・書式・埋め込み画像位置を確認可能）および `*.source.json`（取り消し線除外ログ・未キャッシュ数式警告）を確認します。
 7. Stage 3 を実行します（まずは既定の `export_only` で展開済みプロンプトを確認し、問題なければ `--mode bedrock_claude` または `--mode openai_compatible` へ切り替えられます）：
    ```bash
-   excel-doc2md stage3 --project order_system
+   excel-doc2md stage3 --project order_system --mode bedrock_claude
    ```
+   - 特定ブックの特定シートだけ試す場合: `--book <ブック名の一部> --sheet <シート名の一部>`
+   - 再生成前に既存出力を掃除する場合: `--clean`
+8. Stage 4 を実行し、`stage4/audit_report.md` で欠落識別子・キーワード（元セル座標/図形ID 逆引き付き）や省略表現の有無を検品します：
+   ```bash
+   excel-doc2md stage4 --project order_system
+   ```
+   - `FAIL` が 1 件でもあれば終了コード 1 で落としたい場合（CI・自動化向け）は `--strict` を付与します。
 
 ### 4. 自動テストの実行
 

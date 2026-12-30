@@ -14,6 +14,7 @@ from excel_doc2md.models import LLMMode
 from excel_doc2md.stage1_inventory import run_stage1
 from excel_doc2md.stage2_preprocess import run_stage2
 from excel_doc2md.stage3_reconstruct import run_stage3
+from excel_doc2md.stage4_verify import run_stage4
 from excel_doc2md.utils.workspace import (
     create_run_dir,
     infer_project_name,
@@ -304,6 +305,12 @@ def stage2_cmd(
     help="Optional substring filter to reconstruct only matching sheet(s).",
 )
 @click.option(
+    "--clean",
+    is_flag=True,
+    default=False,
+    help="Remove existing stage3/ outputs inside the run directory before regenerating.",
+)
+@click.option(
     "--config",
     "config_path",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
@@ -317,6 +324,7 @@ def stage3_cmd(
     mode_override: str | None,
     book_filter: str | None,
     sheet_filter: str | None,
+    clean: bool,
     config_path: Path | None,
 ) -> None:
     """Run Stage 3: reconstruct Markdown via export_only, AWS Bedrock Claude, or local LLM."""
@@ -340,6 +348,7 @@ def stage3_cmd(
         mode_override=typed_mode,
         book_filter=book_filter,
         sheet_filter=sheet_filter,
+        clean=clean,
     )
     success = sum(1 for e in run_log.entries if e.status == "success")
     exported = sum(1 for e in run_log.entries if e.status == "exported")
@@ -355,6 +364,299 @@ def stage3_cmd(
         click.echo(f"  - Prompts: {resolved_output / 'stage3' / 'prompts_dump'}")
     else:
         click.echo(f"  - Output:  {resolved_output / 'stage3' / 'markdown'}")
+
+
+@main.command("stage4")
+@click.option(
+    "--project",
+    "project_name",
+    type=str,
+    default=None,
+    help="Project name to resolve latest run under paths.output_dir/<project>/.",
+)
+@click.option(
+    "--run-id",
+    "run_id",
+    type=str,
+    default=None,
+    help="Specific run ID under --project (defaults to latest run).",
+)
+@click.option(
+    "--output",
+    "output_dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="Explicit run output directory containing stage2/ and stage3/markdown/ outputs.",
+)
+@click.option(
+    "--book",
+    "book_filter",
+    type=str,
+    default=None,
+    help="Optional substring filter to audit only matching workbook(s).",
+)
+@click.option(
+    "--sheet",
+    "sheet_filter",
+    type=str,
+    default=None,
+    help="Optional substring filter to audit only matching sheet(s).",
+)
+@click.option(
+    "--clean",
+    is_flag=True,
+    default=False,
+    help="Remove existing stage4/ outputs inside the run directory before regenerating.",
+)
+@click.option(
+    "--strict",
+    is_flag=True,
+    default=False,
+    help="Exit with non-zero status code if any audited sheet is FAIL.",
+)
+@click.option(
+    "--config",
+    "config_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Optional local YAML config file overriding config/default.yaml.",
+)
+def stage4_cmd(
+    project_name: str | None,
+    run_id: str | None,
+    output_dir: Path | None,
+    book_filter: str | None,
+    sheet_filter: str | None,
+    clean: bool,
+    strict: bool,
+    config_path: Path | None,
+) -> None:
+    """Run Stage 4: 3-layer verification and missing-content audit report."""
+    cfg = load_config(config_path=config_path)
+    output_root = Path(cfg.paths.output_dir)
+
+    try:
+        resolved_output = resolve_existing_run_dir(
+            output_root,
+            project_name=project_name or ("default" if output_dir is None else None),
+            run_id=run_id,
+            explicit_output=output_dir,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    report, json_path, md_path = run_stage4(
+        resolved_output,
+        cfg,
+        book_filter=book_filter,
+        sheet_filter=sheet_filter,
+        clean=clean,
+    )
+    p_cnt = report.summary_counts.get("PASS", 0)
+    w_cnt = report.summary_counts.get("WARN", 0)
+    f_cnt = report.summary_counts.get("FAIL", 0)
+
+    click.echo(
+        f"Stage 4 completed (tokenizer={report.tokenizer_used}): "
+        f"{len(report.sheets)} sheets (PASS={p_cnt}, WARN={w_cnt}, FAIL={f_cnt})"
+    )
+    click.echo(f"  - Run Dir: {resolved_output}")
+    click.echo(f"  - JSON:    {json_path}")
+    click.echo(f"  - Report:  {md_path}")
+
+    if strict and f_cnt > 0:
+        raise click.ClickException(f"Stage 4 strict check failed: {f_cnt} sheet(s) marked FAIL.")
+
+
+@main.command("run")
+@click.option(
+    "--project",
+    "project_name",
+    type=str,
+    default=None,
+    help="Project/batch folder name under paths.input_dir (outputs to output/<project>/<run_id>/).",
+)
+@click.option(
+    "--input",
+    "input_path",
+    type=click.Path(exists=True, file_okay=True, dir_okay=True, path_type=Path),
+    default=None,
+    help="Input directory or single .xlsx/.xlsm file (overrides paths.input_dir[/<project>]).",
+)
+@click.option(
+    "--run-id",
+    "run_id",
+    type=str,
+    default=None,
+    help="Optional run ID (defaults to local timestamp YYYYMMDD_HHMMSS).",
+)
+@click.option(
+    "--output",
+    "output_dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="Explicit run output directory (bypasses output/<project>/<run_id>/ auto-layout).",
+)
+@click.option(
+    "--snapshot-input",
+    is_flag=True,
+    default=False,
+    help="Copy target input files into <run_dir>/input_snapshot/ for self-contained runs.",
+)
+@click.option(
+    "--mode",
+    "mode_override",
+    type=click.Choice(["export_only", "bedrock_claude", "openai_compatible"]),
+    default=None,
+    help="Override stage3.mode (defaults to config setting: export_only).",
+)
+@click.option(
+    "--book",
+    "book_filter",
+    type=str,
+    default=None,
+    help="Optional substring filter applied to Stages 2, 3, and 4.",
+)
+@click.option(
+    "--sheet",
+    "sheet_filter",
+    type=str,
+    default=None,
+    help="Optional substring filter applied to Stages 2, 3, and 4.",
+)
+@click.option(
+    "--skip-stage4",
+    is_flag=True,
+    default=False,
+    help="Skip Stage 4 verification even when Stage 3 generates Markdown.",
+)
+@click.option(
+    "--strict",
+    is_flag=True,
+    default=False,
+    help="Exit with non-zero status code if Stage 4 marks any sheet FAIL.",
+)
+@click.option(
+    "--config",
+    "config_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Optional local YAML config file overriding config/default.yaml.",
+)
+def run_cmd(
+    project_name: str | None,
+    input_path: Path | None,
+    run_id: str | None,
+    output_dir: Path | None,
+    snapshot_input: bool,
+    mode_override: str | None,
+    book_filter: str | None,
+    sheet_filter: str | None,
+    skip_stage4: bool,
+    strict: bool,
+    config_path: Path | None,
+) -> None:
+    """Run the full pipeline end-to-end (Stage 1 -> Stage 2 -> Stage 3 -> Stage 4)."""
+    cfg = load_config(config_path=config_path)
+    input_root = Path(cfg.paths.input_dir)
+    output_root = Path(cfg.paths.output_dir)
+
+    if input_path is not None:
+        resolved_input = input_path
+    elif project_name is not None:
+        resolved_input = input_root / project_name
+        if not resolved_input.exists():
+            raise click.ClickException(f"Project input directory not found: {resolved_input}")
+    else:
+        resolved_input = input_root
+
+    effective_project = (
+        project_name
+        if project_name is not None
+        else (infer_project_name(resolved_input) if input_path is not None else "default")
+    )
+
+    if output_dir is not None:
+        resolved_output = output_dir
+        effective_run_id = run_id or output_dir.name
+    else:
+        resolved_output, effective_project, effective_run_id = create_run_dir(
+            output_root,
+            effective_project,
+            run_id=run_id,
+        )
+
+    # Stage 1
+    inv_report, _, _ = run_stage1(
+        resolved_input,
+        resolved_output,
+        cfg,
+        snapshot_input=snapshot_input,
+        project_name=effective_project,
+        run_id=effective_run_id,
+    )
+    s1_selected = sum(1 for wb in inv_report.workbooks for s in wb.sheets if s.selected)
+    click.echo(
+        f"[1/4] Stage 1 completed: {len(inv_report.workbooks)} workbooks, "
+        f"{s1_selected} selected sheets"
+    )
+
+    # Stage 2
+    metas = run_stage2(
+        resolved_output,
+        cfg,
+        book_filter=book_filter,
+        sheet_filter=sheet_filter,
+    )
+    s2_sheets = sum(len(m.sheets) for m in metas)
+    click.echo(f"[2/4] Stage 2 completed: {len(metas)} workbooks, {s2_sheets} sheets preprocessed")
+
+    # Stage 3
+    typed_mode = cast(LLMMode | None, mode_override)
+    run_log, _ = run_stage3(
+        resolved_output,
+        cfg,
+        mode_override=typed_mode,
+        book_filter=book_filter,
+        sheet_filter=sheet_filter,
+    )
+    s3_ok = sum(1 for e in run_log.entries if e.status == "success")
+    s3_exp = sum(1 for e in run_log.entries if e.status == "exported")
+    s3_fail = sum(1 for e in run_log.entries if e.status == "failed")
+    click.echo(
+        f"[3/4] Stage 3 completed (mode={run_log.mode}): "
+        f"{len(run_log.entries)} sheets (success={s3_ok}, exported={s3_exp}, failed={s3_fail})"
+    )
+
+    # Stage 4 (runs automatically when Markdown was generated)
+    if skip_stage4:
+        click.echo("[4/4] Stage 4 skipped (--skip-stage4).")
+    elif run_log.mode == "export_only":
+        click.echo(
+            "[4/4] Stage 4 skipped in export_only mode "
+            "(no Markdown generated; run stage3 with an LLM mode first)."
+        )
+    else:
+        audit_report, _, audit_md = run_stage4(
+            resolved_output,
+            cfg,
+            book_filter=book_filter,
+            sheet_filter=sheet_filter,
+        )
+        p_cnt = audit_report.summary_counts.get("PASS", 0)
+        w_cnt = audit_report.summary_counts.get("WARN", 0)
+        f_cnt = audit_report.summary_counts.get("FAIL", 0)
+        click.echo(
+            f"[4/4] Stage 4 completed (tokenizer={audit_report.tokenizer_used}): "
+            f"PASS={p_cnt}, WARN={w_cnt}, FAIL={f_cnt}"
+        )
+        click.echo(f"  - Audit Report: {audit_md}")
+        if strict and f_cnt > 0:
+            raise click.ClickException(
+                f"Stage 4 strict check failed: {f_cnt} sheet(s) marked FAIL."
+            )
+
+    click.echo(f"Pipeline run completed: {resolved_output}")
 
 
 @main.command("runs")

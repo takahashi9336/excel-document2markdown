@@ -96,6 +96,7 @@ def run_stage3(
     provider: LLMProvider | None = None,
     book_filter: str | None = None,
     sheet_filter: str | None = None,
+    clean: bool = False,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> tuple[LLMRunLog, Path]:
     """Run Stage 3 reading Stage 2 book_meta.json contracts and producing prompts or Markdown."""
@@ -106,6 +107,8 @@ def run_stage3(
     stage3_dir = output_dir / "stage3"
     prompts_dump_dir = stage3_dir / "prompts_dump"
     markdown_dir = stage3_dir / "markdown"
+    if clean and stage3_dir.exists():
+        shutil.rmtree(stage3_dir)
     stage3_dir.mkdir(parents=True, exist_ok=True)
 
     template = load_prompt_template(cfg3.prompt_template)
