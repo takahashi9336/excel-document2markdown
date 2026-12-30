@@ -29,7 +29,11 @@ from excel_doc2md.utils.colors import (
     resolve_openpyxl_color,
 )
 from excel_doc2md.utils.ooxml import SheetDrawingData, extract_workbook_drawings
-from excel_doc2md.utils.sanitize import make_indexed_slug
+from excel_doc2md.utils.sanitize import (
+    make_indexed_slug,
+    sanitize_relative_book_slug,
+    sha256_file,
+)
 
 _UNSUPPORTED_REASONS: dict[str, str] = {
     ".xls": "legacy_binary_excel",
@@ -219,13 +223,18 @@ def _inspect_worksheet(
 def scan_workbook(
     workbook_path: Path,
     *,
-    book_index: int,
     relative_path: str,
     config: PipelineConfig,
+    disambiguate_ext: str | None = None,
 ) -> WorkbookInventory:
     """Inspect a single .xlsx / .xlsm workbook and classify all its worksheets."""
     max_slug = config.paths.max_slug_length
-    book_slug = make_indexed_slug(book_index, workbook_path.stem, width=3, max_length=max_slug)
+    book_slug = sanitize_relative_book_slug(
+        relative_path,
+        max_segment_length=max_slug,
+        disambiguate_ext=disambiguate_ext,
+    )
+    digest = sha256_file(workbook_path)
 
     drawings_by_sheet = extract_workbook_drawings(
         workbook_path,
@@ -271,32 +280,38 @@ def scan_workbook(
         book_slug=book_slug,
         relative_path=relative_path,
         extension=workbook_path.suffix.lower(),
+        file_sha256=digest,
         sheets=sheets,
     )
 
 
-def scan_directory(input_dir: Path, config: PipelineConfig) -> InventoryReport:
-    """Recursively scan input_dir for Excel files and build a deterministic InventoryReport."""
-    if not input_dir.exists():
-        raise FileNotFoundError(f"Input directory does not exist: {input_dir}")
+def scan_input(input_path: Path, config: PipelineConfig) -> InventoryReport:
+    """Scan a directory recursively or a single Excel file into an InventoryReport."""
+    if not input_path.exists():
+        raise FileNotFoundError(f"Input path does not exist: {input_path}")
 
     supported_exts = {ext.lower() for ext in config.stage1.supported_extensions}
     warn_exts = {ext.lower() for ext in config.stage1.warn_extensions}
 
+    if input_path.is_file():
+        input_root = input_path.parent
+        all_files = [input_path]
+    else:
+        input_root = input_path
+        all_files = sorted(
+            (p for p in input_path.rglob("*") if p.is_file()),
+            key=lambda p: p.relative_to(input_path).as_posix(),
+        )
+
     supported_paths: list[Path] = []
     unsupported_files: list[UnsupportedFile] = []
-
-    all_files = sorted(
-        (p for p in input_dir.rglob("*") if p.is_file()),
-        key=lambda p: p.relative_to(input_dir).as_posix(),
-    )
 
     for path in all_files:
         # Always ignore temporary Excel lock files
         if path.name.startswith("~$"):
             continue
         ext = path.suffix.lower()
-        rel_posix = path.relative_to(input_dir).as_posix()
+        rel_posix = path.relative_to(input_root).as_posix()
         if ext in supported_exts:
             supported_paths.append(path)
         elif ext in warn_exts:
@@ -310,20 +325,33 @@ def scan_directory(input_dir: Path, config: PipelineConfig) -> InventoryReport:
                 )
             )
 
+    # Detect stem collisions within the same folder (e.g., spec.xlsx + spec.xlsm)
+    stem_counts: Counter[tuple[str, str]] = Counter()
+    for path in supported_paths:
+        rel = path.relative_to(input_root)
+        stem_counts[(rel.parent.as_posix(), rel.stem)] += 1
+
     workbooks: list[WorkbookInventory] = []
-    for book_idx, path in enumerate(supported_paths, start=1):
-        rel_posix = path.relative_to(input_dir).as_posix()
+    for path in supported_paths:
+        rel = path.relative_to(input_root)
+        rel_posix = rel.as_posix()
+        has_collision = stem_counts[(rel.parent.as_posix(), rel.stem)] > 1
         workbooks.append(
             scan_workbook(
                 path,
-                book_index=book_idx,
                 relative_path=rel_posix,
                 config=config,
+                disambiguate_ext=path.suffix if has_collision else None,
             )
         )
 
     return InventoryReport(
-        input_root=input_dir.as_posix(),
+        input_root=input_root.as_posix(),
         unsupported_files=unsupported_files,
         workbooks=workbooks,
     )
+
+
+def scan_directory(input_dir: Path, config: PipelineConfig) -> InventoryReport:
+    """Backward-compatible alias for scan_input()."""
+    return scan_input(input_dir, config)

@@ -11,6 +11,12 @@ from excel_doc2md import __version__
 from excel_doc2md.config import load_config
 from excel_doc2md.stage1_inventory import run_stage1
 from excel_doc2md.stage2_preprocess import run_stage2
+from excel_doc2md.utils.workspace import (
+    create_run_dir,
+    infer_project_name,
+    list_runs,
+    resolve_existing_run_dir,
+)
 
 
 @click.group()
@@ -35,18 +41,41 @@ def config_check(config_path: Path | None) -> None:
 
 @main.command("stage1")
 @click.option(
-    "--input",
-    "input_dir",
-    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    "--project",
+    "project_name",
+    type=str,
     default=None,
-    help="Input directory containing Excel workbooks (defaults to config paths.input_dir).",
+    help="Project/batch folder name under paths.input_dir (outputs to output/<project>/<run_id>/).",
+)
+@click.option(
+    "--input",
+    "input_path",
+    type=click.Path(exists=True, file_okay=True, dir_okay=True, path_type=Path),
+    default=None,
+    help="Input directory or single .xlsx/.xlsm file (overrides paths.input_dir[/<project>]).",
+)
+@click.option(
+    "--run-id",
+    "run_id",
+    type=str,
+    default=None,
+    help="Optional run ID (defaults to local timestamp YYYYMMDD_HHMMSS).",
 )
 @click.option(
     "--output",
     "output_dir",
     type=click.Path(file_okay=False, path_type=Path),
     default=None,
-    help="Run output directory (defaults to config paths.output_dir/latest).",
+    help="Explicit run output directory (bypasses output/<project>/<run_id>/ auto-layout).",
+)
+@click.option(
+    "--snapshot-input",
+    is_flag=True,
+    default=False,
+    help=(
+        "Copy target input files into <run_dir>/input_snapshot/ "
+        "for self-contained runs (UI-ready)."
+    ),
 )
 @click.option(
     "--config",
@@ -56,18 +85,55 @@ def config_check(config_path: Path | None) -> None:
     help="Optional local YAML config file overriding config/default.yaml.",
 )
 def stage1_cmd(
-    input_dir: Path | None,
+    project_name: str | None,
+    input_path: Path | None,
+    run_id: str | None,
     output_dir: Path | None,
+    snapshot_input: bool,
     config_path: Path | None,
 ) -> None:
     """Run Stage 1: scan Excel workbooks, profile objects/styles, and classify sheets."""
     cfg = load_config(config_path=config_path)
-    resolved_input = input_dir if input_dir is not None else Path(cfg.paths.input_dir)
-    resolved_output = (
-        output_dir if output_dir is not None else Path(cfg.paths.output_dir) / "latest"
+    input_root = Path(cfg.paths.input_dir)
+    output_root = Path(cfg.paths.output_dir)
+
+    if input_path is not None:
+        resolved_input = input_path
+    elif project_name is not None:
+        resolved_input = input_root / project_name
+        if not resolved_input.exists():
+            raise click.ClickException(f"Project input directory not found: {resolved_input}")
+    else:
+        resolved_input = input_root
+
+    effective_project = (
+        project_name
+        if project_name is not None
+        else (
+            infer_project_name(resolved_input)
+            if input_path is not None
+            else "default"
+        )
     )
 
-    report, json_path, md_path = run_stage1(resolved_input, resolved_output, cfg)
+    if output_dir is not None:
+        resolved_output = output_dir
+        effective_run_id = run_id or output_dir.name
+    else:
+        resolved_output, effective_project, effective_run_id = create_run_dir(
+            output_root,
+            effective_project,
+            run_id=run_id,
+        )
+
+    report, json_path, md_path = run_stage1(
+        resolved_input,
+        resolved_output,
+        cfg,
+        snapshot_input=snapshot_input,
+        project_name=effective_project,
+        run_id=effective_run_id,
+    )
     total_sheets = sum(len(wb.sheets) for wb in report.workbooks)
     selected_sheets = sum(1 for wb in report.workbooks for s in wb.sheets if s.selected)
 
@@ -75,17 +141,36 @@ def stage1_cmd(
         f"Stage 1 completed: {len(report.workbooks)} workbooks, {total_sheets} sheets "
         f"(selected: {selected_sheets}), unsupported: {len(report.unsupported_files)}"
     )
-    click.echo(f"  - JSON:    {json_path}")
-    click.echo(f"  - Summary: {md_path}")
+    click.echo(f"  - Project:  {effective_project}")
+    click.echo(f"  - Run ID:   {effective_run_id}")
+    click.echo(f"  - Run Dir:  {resolved_output}")
+    click.echo(f"  - JSON:     {json_path}")
+    click.echo(f"  - Summary:  {md_path}")
+    if output_dir is None:
+        click.echo(f"  - Next:     excel-doc2md stage2 --project {effective_project}")
 
 
 @main.command("stage2")
+@click.option(
+    "--project",
+    "project_name",
+    type=str,
+    default=None,
+    help="Project name to resolve latest run under paths.output_dir/<project>/.",
+)
+@click.option(
+    "--run-id",
+    "run_id",
+    type=str,
+    default=None,
+    help="Specific run ID under --project (defaults to latest run).",
+)
 @click.option(
     "--output",
     "output_dir",
     type=click.Path(file_okay=False, path_type=Path),
     default=None,
-    help="Run output directory containing stage1/inventory.json.",
+    help="Explicit run output directory containing stage1/inventory.json.",
 )
 @click.option(
     "--input",
@@ -102,6 +187,26 @@ def stage1_cmd(
     help="Optional explicit path to Stage 1 inventory.json.",
 )
 @click.option(
+    "--book",
+    "book_filter",
+    type=str,
+    default=None,
+    help="Optional substring filter to preprocess only matching workbook(s).",
+)
+@click.option(
+    "--sheet",
+    "sheet_filter",
+    type=str,
+    default=None,
+    help="Optional substring filter to preprocess only matching sheet(s).",
+)
+@click.option(
+    "--clean",
+    is_flag=True,
+    default=False,
+    help="Remove existing stage2/ outputs inside the run directory before regenerating.",
+)
+@click.option(
     "--config",
     "config_path",
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
@@ -109,22 +214,38 @@ def stage1_cmd(
     help="Optional local YAML config file overriding config/default.yaml.",
 )
 def stage2_cmd(
+    project_name: str | None,
+    run_id: str | None,
     output_dir: Path | None,
     input_dir: Path | None,
     inventory_path: Path | None,
+    book_filter: str | None,
+    sheet_filter: str | None,
+    clean: bool,
     config_path: Path | None,
 ) -> None:
     """Run Stage 2: local preprocessing, grid compression, and semantic HTML output."""
     cfg = load_config(config_path=config_path)
-    resolved_output = (
-        output_dir if output_dir is not None else Path(cfg.paths.output_dir) / "latest"
-    )
+    output_root = Path(cfg.paths.output_dir)
+
+    try:
+        resolved_output = resolve_existing_run_dir(
+            output_root,
+            project_name=project_name or ("default" if output_dir is None else None),
+            run_id=run_id,
+            explicit_output=output_dir,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
 
     metas = run_stage2(
         resolved_output,
         cfg,
         input_dir=input_dir,
         inventory_path=inventory_path,
+        book_filter=book_filter,
+        sheet_filter=sheet_filter,
+        clean=clean,
     )
     total_sheets = sum(len(m.sheets) for m in metas)
     total_warnings = sum(s.warning_count for m in metas for s in m.sheets)
@@ -132,7 +253,56 @@ def stage2_cmd(
         f"Stage 2 completed: {len(metas)} workbooks, {total_sheets} sheets preprocessed "
         f"(warnings: {total_warnings})"
     )
-    click.echo(f"  - Output: {resolved_output / 'stage2'}")
+    click.echo(f"  - Run Dir: {resolved_output}")
+    click.echo(f"  - Output:  {resolved_output / 'stage2'}")
+
+
+@main.command("runs")
+@click.option(
+    "--project",
+    "project_name",
+    type=str,
+    default=None,
+    help="Filter runs by project name.",
+)
+@click.option(
+    "--output-root",
+    "output_root",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="Output root directory (defaults to config paths.output_dir).",
+)
+@click.option(
+    "--config",
+    "config_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Optional local YAML config file overriding config/default.yaml.",
+)
+def runs_cmd(
+    project_name: str | None,
+    output_root: Path | None,
+    config_path: Path | None,
+) -> None:
+    """List recorded pipeline runs from run_manifest.json."""
+    cfg = load_config(config_path=config_path)
+    root = output_root if output_root is not None else Path(cfg.paths.output_dir)
+    entries = list_runs(root, project_name=project_name)
+
+    if not entries:
+        click.echo("No runs found.")
+        return
+
+    click.echo(f"{'PROJECT':<20} {'RUN_ID':<20} {'STAGES':<26} {'SNAP':<5} PATH")
+    for run_dir, manifest in entries:
+        stage_summary = ",".join(
+            f"{k}:{v.status}" for k, v in sorted(manifest.stages.items())
+        ) or "-"
+        snap = "yes" if manifest.input_snapshot_used else "no"
+        click.echo(
+            f"{manifest.project_name:<20} {manifest.run_id:<20} {stage_summary:<26} "
+            f"{snap:<5} {run_dir}"
+        )
 
 
 if __name__ == "__main__":

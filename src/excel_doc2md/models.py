@@ -88,6 +88,7 @@ class WorkbookInventory(BaseModel):
     book_slug: str
     relative_path: str
     extension: str
+    file_sha256: str = ""
     sheets: list[SheetInventory] = Field(default_factory=list)
 
 
@@ -159,6 +160,7 @@ class BookMeta(BaseModel):
     book_id: str
     book_slug: str
     relative_path: str
+    file_sha256: str = ""
     sheets: list[SheetPreprocessSummary] = Field(default_factory=list)
 
 
@@ -255,15 +257,32 @@ class AuditReport(BaseModel):
 
 
 # =============================================================================
-# Pipeline Run Manifest
+# Pipeline Run Manifest (CLI & Future UI Job Registry Contract)
 # =============================================================================
 
 
+StageExecutionStatus = Literal["pending", "running", "completed", "failed"]
+
+
+class StageStatusRecord(BaseModel):
+    """Execution status and summary metrics for one pipeline stage inside a run."""
+
+    status: StageExecutionStatus = "pending"
+    updated_at: str = Field(default_factory=utc_now_iso)
+    summary: dict[str, Any] = Field(default_factory=dict)
+    error: str | None = None
+
+
 class RunManifest(BaseModel):
-    """Top-level run metadata persisted to run_manifest.json."""
+    """Top-level run metadata persisted to <run_dir>/run_manifest.json."""
 
     schema_version: str = SCHEMA_VERSION
+    project_name: str
     run_id: str
     created_at: str = Field(default_factory=utc_now_iso)
+    updated_at: str = Field(default_factory=utc_now_iso)
     app_version: str
+    input_source: str = ""
+    input_snapshot_used: bool = False
+    stages: dict[str, StageStatusRecord] = Field(default_factory=dict)
     config_snapshot: dict[str, Any] = Field(default_factory=dict)

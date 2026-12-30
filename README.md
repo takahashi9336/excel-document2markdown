@@ -4,7 +4,7 @@ Excel方眼紙で作成された日本のシステム設計書類を、生成AI�
 
 ## パイプライン概要
 
-1. **Stage 1（走査・棚卸し・シート仕分け）**: 対象フォルダ内のブック・シート構成、保有オブジェクト（結合セル・図形・画像・コメント・非表示等）、および書式・色プロファイルを棚卸しし、処理対象を仕分けします。
+1. **Stage 1（走査・棚卸し・シート仕分け）**: 対象フォルダ（または単一ファイル）内のブック・シート構成、保有オブジェクト（結合セル・図形・画像・コメント・非表示等）、および書式・色プロファイルを棚卸しし、処理対象を仕分けします。
 2. **Stage 2（ローカル完結の前処理）**: 空白行/列および方眼パディングの圧縮、`rowspan`/`colspan` 再計算、取り消し線（セル全体・部分リッチテキスト・図形内）除外、軽量セマンティック書式正規化、DrawingML XML からのオートシェイプ内テキスト抽出を行い、中間 HTML と検品用正本データ（`source.json`）を出力します。
 3. **Stage 3（LLMによるMarkdown再構成）** *(実装予定)*: `export_only`（中間出力停止）、`bedrock_claude`（AWS Bedrock 経由の Claude）、`openai_compatible`（ローカル LLM 等の OpenAI 互換 API）を切り替え、1 シート = 1 Markdown + ブック目次 `INDEX.md` を生成します。
 4. **Stage 4（変換前後の欠落・省略検品）** *(実装予定)*: 英数識別子/数値の厳密照合・日本語キーワード網羅率・LLM 省略表現検知の 3 層チェックを行い、元セル/図形への逆引きが可能な検品レポートを出力します。
@@ -34,28 +34,46 @@ python -m venv .venv
 pip install -e ".[dev]"
 ```
 
-### 2. ダミーデータでの動作確認
+### 2. ダミーデータでの動作確認（案件フォルダ方式）
+
+`workspace/input/<案件名>/` 配下に設計書を置くことで、過去の実施済みファイルを削除せずに複数案件・複数回の検証結果を `workspace/output/<案件名>/<YYYYMMDD_HHMMSS>/` へ分離保存できます。
 
 ```bash
-# 1. 方眼紙意地悪パターンのダミー Excel 一式を生成（workspace/input 配下・.gitignore 対象）
-python scripts/generate_dummy_excel.py --output workspace/input
+# 1. 方眼紙意地悪パターンのダミー Excel 一式を workspace/input/dummy 配下に生成
+python scripts/generate_dummy_excel.py --output workspace/input/dummy
 
-# 2. Stage 1: 走査・棚卸し・シート仕分け
-excel-doc2md stage1 --input workspace/input --output workspace/output/local_test
+# 2. Stage 1: workspace/input/dummy を走査 -> workspace/output/dummy/<YYYYMMDD_HHMMSS>/ へ出力
+excel-doc2md stage1 --project dummy
 
-# 3. Stage 2: 前処理・圧縮・中間 HTML & source.json 出力
-excel-doc2md stage2 --output workspace/output/local_test
+# 3. Stage 2: dummy の最新ランを自動解決して続きから前処理実行
+excel-doc2md stage2 --project dummy
+
+# 4. 実行履歴（run_manifest.json）の一覧確認
+excel-doc2md runs
 ```
 
 ### 3. 実設計書でのローカル検証
 
-1. 実設計書（`.xlsx` / `.xlsm`）を `workspace/input/` に配置します（`workspace/input/*` は `.gitignore` で保護されています）。
-2. `excel-doc2md stage1 --input workspace/input --output workspace/output/my_run` を実行し、`workspace/output/my_run/stage1/inventory_summary.md` で以下を確認します：
+1. 実設計書（`.xlsx` / `.xlsm`）を任意の案件フォルダ（例：`workspace/input/order_system/`）に配置します（`workspace/input/*`・`workspace/output/*`・`config/*.local.yaml` はすべて `.gitignore` で保護されています）。
+2. Stage 1 を実行します：
+   ```bash
+   excel-doc2md stage1 --project order_system
+   ```
+   - 単一ファイルだけ試したい場合は直接ファイル指定も可能です（`workspace/output/<ファイル名>/<YYYYMMDD_HHMMSS>/` に出力されます）：
+     ```bash
+     excel-doc2md stage1 --input "D:\specs\画面設計書.xlsx"
+     ```
+   - 実行時点の入力ファイルをラン内に隔離コピーしたい場合（将来の UI モード相当）は `--snapshot-input` を付与します。
+3. 出力された `workspace/output/order_system/<run_id>/stage1/inventory_summary.md` で以下を確認します：
    - `.xls` / `.xlsb` の非対応警告の有無
    - シート分類（`text_table` / `hybrid` / `diagram_heavy` / `exclude` / `empty`）
    - ブック別の書式・色プロファイル（赤字・黄ハイライト・グレーアウト等の使われ方）
-3. 除外ルールや色ラベルを調整したい場合は、`config/project.local.yaml`（`.gitignore` 対象）を作成して `--config config/project.local.yaml` で渡すか、`stage1/inventory.json` の `selected` を直接編集します。
-4. `excel-doc2md stage2 --output workspace/output/my_run` を実行し、`workspace/output/my_run/stage2/<book>/sheets/*.html`（ブラウザで開いて表構造・結合・書式を確認可能）および `*.source.json`（取り消し線除外ログ・未キャッシュ数式警告）を確認します。
+4. 除外ルールや色ラベルを調整したい場合は、`config/project.local.yaml`（`.gitignore` 対象）を作成して `--config config/project.local.yaml` で渡すか、`stage1/inventory.json` の `selected` を直接編集します。
+5. Stage 2 を実行します（最新ランを自動解決します。過去ランを指定したい場合は `--run-id <run_id>`、特定ブック/シートだけ再実行したい場合は `--book` / `--sheet` を指定できます）：
+   ```bash
+   excel-doc2md stage2 --project order_system
+   ```
+6. `workspace/output/order_system/<run_id>/stage2/<相対パス>/sheets/` 配下の `*.html`（ブラウザで開いて表構造・結合・書式を確認可能）および `*.source.json`（取り消し線除外ログ・未キャッシュ数式警告）を確認します。
 
 ### 4. 自動テストの実行
 

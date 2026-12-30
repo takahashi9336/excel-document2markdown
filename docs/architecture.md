@@ -86,39 +86,53 @@ flowchart TD
 - **1シート = 1 Markdown ファイル** を基本出力とする。
 - 各ブック配下に全シートの構成・処理ステータス・欠落検品サマリを一覧化した **`INDEX.md`** を生成する。
 
-### 3.2 出力ディレクトリレイアウト（デフォルト: `workspace/output/<run_id>/`）
+### 3.2 入出力ディレクトリレイアウト（案件・実行単位の2階層管理）
+
+CLI 運用（複数案件の並行検証）と将来の Web/デスクトップ UI 化（ジョブ単位の隔離・進捗管理・削除）を両立するため、入力は任意の案件フォルダ単位、出力は **`<project>/<run_id>/` の2階層** とする。
 
 ```text
-workspace/output/<run_id>/
-├── run_manifest.json                     # 実行時の設定スナップショット・バージョン・実行日時
-├── stage1/
-│   ├── inventory.json                    # 全ブック・全シートの棚卸し＋仕分け結果（機械可読）
-│   └── inventory_summary.md              # 人間向け棚卸しレポート（対象外拡張子警告含む）
-├── stage2/
-│   └── <book_slug>/
-│       ├── book_meta.json                # ブック単位の前処理メタデータ
-│       └── sheets/
-│           ├── 01_<sheet_slug>.html      # 中間HTML（空白圧縮・結合再計算・図形付記済）
-│           └── 01_<sheet_slug>.source.json # Stage 4検品用の抽出正本（セル座標/図形ID付き）
-├── stage3/
-│   ├── llm_run_log.json                  # プロバイダ・モデル・トークン使用量・処理時間・エラー記録
-│   ├── prompts_dump/                     # export_onlyモード時（またはデバッグ時）の投入プロンプト
-│   │   └── <book_slug>/
-│   │       └── 01_<sheet_slug>.prompt.md
-│   └── markdown/
-│       └── <book_slug>/
-│           ├── INDEX.md                  # ブック目次（シート一覧・種別・リンク・注意事項）
-│           ├── 01_<sheet_slug>.md        # 再構成済みMarkdown
-│           └── 02_<sheet_slug>.md
-└── stage4/
-    ├── audit_report.json                 # シート別・ブック別の詳細検品結果（欠落語＋逆引き座標）
-    └── audit_report.md                   # 人間が即座にレビューできる検品レポート
+workspace/
+├── input/
+│   ├── <project_a>/                      # 任意の案件・設計書セットフォルダ（実施済み削除不要）
+│   │   ├── 画面/order_spec.xlsx
+│   │   └── DB/table_def.xlsx
+│   └── <project_b>/
+│       └── batch_spec.xlsx
+└── output/
+    └── <project_a>/                      # 案件名でグルーピング（フラット乱立を防止）
+        ├── latest_run.json               # 直近 run_id ポインタ（Stage 2以降の自動解決用）
+        └── <YYYYMMDD_HHMMSS>/            # 不変の実行ラン（同秒衝突時は _01 等を自動付与）
+            ├── run_manifest.json         # CLI/UI共通のジョブ台帳（入力元・各Stage状態・設定）
+            ├── input_snapshot/           # (--snapshot-input / UIモード時のみ) 投入ファイルの隔離コピー
+            ├── stage1/
+            │   ├── inventory.json        # 全ブック・全シートの棚卸し＋仕分け結果（SHA-256含む）
+            │   └── inventory_summary.md  # 人間向け棚卸しレポート（対象外拡張子警告含む）
+            ├── stage2/
+            │   └── <book_slug>/          # 入力相対パスをミラー（例: 画面/order_spec。001_連番なし）
+            │       ├── book_meta.json    # ブック単位の前処理メタデータ
+            │       └── sheets/
+            │           ├── 01_<sheet_slug>.html        # 中間HTML（空白圧縮・結合再計算・図形付記済）
+            │           └── 01_<sheet_slug>.source.json # Stage 4検品用の抽出正本（セル座標/図形ID付き）
+            ├── stage3/
+            │   ├── llm_run_log.json      # プロバイダ・モデル・トークン使用量・処理時間・エラー記録
+            │   ├── prompts_dump/         # export_onlyモード時（またはデバッグ時）の投入プロンプト
+            │   │   └── <book_slug>/
+            │   │       └── 01_<sheet_slug>.prompt.md
+            │   └── markdown/
+            │       └── <book_slug>/
+            │           ├── INDEX.md      # ブック目次（シート一覧・種別・リンク・注意事項）
+            │           ├── 01_<sheet_slug>.md
+            │           └── 02_<sheet_slug>.md
+            └── stage4/
+                ├── audit_report.json     # シート別・ブック別の詳細検品結果（欠落語＋逆引き座標）
+                └── audit_report.md       # 人間が即座にレビューできる検品レポート
 ```
 
 ### 3.3 ファイル名サニタイズ規約（Windows / Linux 共通）
-- Excel のシート名やファイル名に含まれる禁止文字（`\ / : * ? " < > |` および制御文字・先頭末尾の空白・ピリオド）を `_` に置換する。
-- シート順の保持と名前衝突回避のため、1始まりのゼロ埋め連番プレフィックス（`01_`, `02_`, ...）を付与する。
-- パス長上限（Windows MAX_PATH 対策）を考慮し、`<book_slug>` / `<sheet_slug>` は既定最大 60 文字で切り詰め、必要に応じて短いハッシュを末尾に付与する。
+- Excel のシート名やフォルダ・ファイル名に含まれる禁止文字（`\ / : * ? " < > |` および制御文字・先頭末尾の空白・ピリオド）を `_` に置換し、Windows 予約デバイス名（`CON`, `NUL` 等）を回避する。
+- **ブックパス（`<book_slug>`）**: 入力相対パスの階層をそのままミラーし、先頭連番（`001_`）は付与しない（ファイル追加・削除で既存出力パスがズレるのを防ぎ、将来の差分実行に対応しやすくするため）。同一フォルダ内に拡張子違いの同名ファイル（例：`spec.xlsx` と `spec.xlsm`）がある場合は自動的に `_xlsx` / `_xlsm` を付与して衝突回避する。
+- **シート名（`01_<sheet_slug>`）**: ブック内タブ順の保持と衝突回避のため、1始まりのゼロ埋め連番プレフィックス（`01_`, `02_`, ...）を付与する。
+- パス長上限（Windows MAX_PATH 対策）を考慮し、各セグメント最大 60 文字・ブック相対パス合計 120 文字超の場合は短縮名＋決定的ハッシュへフォールバックする。
 
 ---
 
@@ -127,9 +141,11 @@ workspace/output/<run_id>/
 ### Stage 1: ファイル走査・棚卸し・シート仕分け (`stage1_inventory`)
 
 #### 対象拡張子とファイル走査
-- **ネイティブ対象**: `.xlsx`, `.xlsm`（マクロコード自体は実行・解釈せず、シートおよび DrawingML XML のみを安全に読み取る）
+- **入力対象**: ディレクトリ（再帰走査）および**単一ファイル指定**（`.xlsx` / `.xlsm`）の両方に対応。
+- **ネイティブ対象**: `.xlsx`, `.xlsm`（マクロコード自体は実行・解釈せず、シートおよび DrawingML XML のみを安全に読み取る）。各ブックの `file_sha256`（SHA-256 ダイジェスト）を記録し、将来の差分実行・変更検知に備える。
 - **非対応旧形式・その他形式の検知**: `.xls`, `.xlsb`, `.ods` 等が入力ディレクトリに存在する場合、処理エラーで落とさず `inventory.json` の `unsupported_files` に記録し、`inventory_summary.md` で一覧警告および LibreOffice（`soffice --headless --convert-to xlsx`）による事前変換ガイドを表示する。
 - Excel 一時ロックファイル（`~$*`）は自動的に無視する。
+- **`--snapshot-input` オプション（UI モード対応）**: 指定時は対象入力ファイルを `<run_dir>/input_snapshot/` へコピーし、元フォルダ変更の影響を受けない自己完結ランとして実行する。
 
 #### 棚卸しメトリクス（現行設計書の構成把握）
 各シートについて以下を収集する：
@@ -159,15 +175,17 @@ workspace/output/<run_id>/
 {
   "schema_version": "1.0",
   "generated_at": "2026-12-29T09:00:00Z",
-  "input_root": "workspace/input",
+  "input_root": "workspace/input/project_a",
   "unsupported_files": [
     {"path": "legacy/old_spec.xls", "extension": ".xls", "reason": "legacy_binary_excel"}
   ],
   "workbooks": [
     {
-      "book_id": "001_order_spec",
-      "relative_path": "order_spec.xlsx",
+      "book_id": "画面/order_spec",
+      "book_slug": "画面/order_spec",
+      "relative_path": "画面/order_spec.xlsx",
       "extension": ".xlsx",
+      "file_sha256": "e3b0c442...",
       "sheets": [
         {
           "sheet_index": 1,

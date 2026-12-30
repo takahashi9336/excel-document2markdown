@@ -8,13 +8,14 @@ from excel_doc2md.stage1_inventory.reporter import (
     write_inventory_outputs,
 )
 from excel_doc2md.stage1_inventory.runner import run_stage1
-from excel_doc2md.stage1_inventory.scanner import scan_directory, scan_workbook
+from excel_doc2md.stage1_inventory.scanner import scan_directory, scan_input, scan_workbook
 
 __all__ = [
     "classify_sheet",
     "render_inventory_markdown",
     "run_stage1",
     "scan_directory",
+    "scan_input",
     "scan_workbook",
     "write_inventory_outputs",
 ]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import cast
 
@@ -25,6 +26,7 @@ from excel_doc2md.stage2_preprocess.html_renderer import render_sheet_html
 from excel_doc2md.stage2_preprocess.visual_renderer import NoopVisualRenderer, VisualRenderer
 from excel_doc2md.utils.ooxml import SheetDrawingData, extract_workbook_drawings
 from excel_doc2md.utils.sanitize import read_text_utf8, write_text_utf8
+from excel_doc2md.utils.workspace import upsert_stage_manifest
 
 
 def preprocess_workbook(
@@ -33,12 +35,18 @@ def preprocess_workbook(
     stage2_dir: Path,
     config: PipelineConfig,
     *,
+    sheet_filter: str | None = None,
     visual_renderer: VisualRenderer | None = None,
 ) -> BookMeta:
     """Run deterministic Stage 2 preprocessing for all selected sheets in one workbook."""
     cfg2 = config.stage2
     renderer = visual_renderer or NoopVisualRenderer()
-    selected_sheets: list[SheetInventory] = [s for s in wb_inv.sheets if s.selected]
+    selected_sheets: list[SheetInventory] = [
+        s
+        for s in wb_inv.sheets
+        if s.selected
+        and (sheet_filter is None or sheet_filter in s.sheet_name or sheet_filter == s.sheet_slug)
+    ]
 
     book_dir = stage2_dir / wb_inv.book_slug
     sheets_dir = book_dir / "sheets"
@@ -174,6 +182,7 @@ def preprocess_workbook(
         book_id=wb_inv.book_id,
         book_slug=wb_inv.book_slug,
         relative_path=wb_inv.relative_path,
+        file_sha256=wb_inv.file_sha256,
         sheets=summaries,
     )
     write_text_utf8(book_dir / "book_meta.json", meta.model_dump_json(indent=2) + "\n")
@@ -186,6 +195,9 @@ def run_stage2(
     *,
     input_dir: Path | None = None,
     inventory_path: Path | None = None,
+    book_filter: str | None = None,
+    sheet_filter: str | None = None,
+    clean: bool = False,
     visual_renderer: VisualRenderer | None = None,
 ) -> list[BookMeta]:
     """Run Stage 2 reading the Stage 1 inventory.json contract and emitting HTML + source.json."""
@@ -199,10 +211,20 @@ def run_stage2(
     resolved_input_root = input_dir if input_dir is not None else Path(inventory.input_root)
 
     stage2_dir = output_dir / "stage2"
+    if clean and stage2_dir.exists():
+        shutil.rmtree(stage2_dir)
     stage2_dir.mkdir(parents=True, exist_ok=True)
 
+    target_workbooks = [
+        wb
+        for wb in inventory.workbooks
+        if book_filter is None
+        or book_filter in wb.relative_path
+        or book_filter in wb.book_slug
+    ]
+
     metas: list[BookMeta] = []
-    for wb_inv in inventory.workbooks:
+    for wb_inv in target_workbooks:
         wb_path = resolved_input_root / wb_inv.relative_path
         if not wb_path.is_file():
             raise FileNotFoundError(f"Workbook listed in inventory not found: {wb_path}")
@@ -212,7 +234,24 @@ def run_stage2(
                 wb_inv,
                 stage2_dir,
                 config,
+                sheet_filter=sheet_filter,
                 visual_renderer=visual_renderer,
             )
         )
+
+    total_sheets = sum(len(m.sheets) for m in metas)
+    total_warnings = sum(s.warning_count for m in metas for s in m.sheets)
+    upsert_stage_manifest(
+        output_dir,
+        stage_name="stage2",
+        status="completed",
+        summary={
+            "workbooks": len(metas),
+            "sheets_preprocessed": total_sheets,
+            "warnings": total_warnings,
+            "book_filter": book_filter,
+            "sheet_filter": sheet_filter,
+        },
+        config=config,
+    )
     return metas
