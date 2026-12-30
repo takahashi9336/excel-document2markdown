@@ -13,12 +13,12 @@
    - 実設計書由来のテーブル名・画面名・業務文言・顧客名・個人名を、テストコード・コメント・サンプル設定・ドキュメント・コミットメッセージに転記しない。
 2. **ダミーデータ原則**
    - 開発・動作確認・自動テストは、必ず `scripts/generate_dummy_excel.py` が生成する合成ダミーデータのみを使用する。
-   - ダミー Excel ファイル自体もリポジトリにコミットせず、実行時（`tests/` のフィクスチャまたは `workspace/` 配下）に動的生成する。
+   - 自動テストでは実行時に `tests/` のフィクスチャや `workspace/` 配下へ動的生成する。例外として、UI 確認・レビュー共有用の完全合成サンプルに限り `samples/dummy/`（`.gitignore` で明示許可した `01_sample_system_spec.xlsx` / `02_macro_enabled_spec.xlsm` のみ）をリポジトリへ配置可とする。
 3. **認証情報のハードコード禁止**
    - AWS 認証情報（アクセスキー・シークレット・セッショントークン）や LLM API キーをソースコード・YAML 設定・テストに書かない。
    - 認証情報は `.env`（`.gitignore` 対象）または AWS 標準認証チェーン（`AWS_PROFILE` / 環境変数 / IAM ロール）経由でのみ渡す。
 4. **`.gitignore` の保護**
-   - `.gitignore` の機密データ除外ルール（`*.xlsx`, `workspace/input/*`, `workspace/output/*`, `.env` 等）を緩和・削除しないこと。
+   - `.gitignore` の機密データ除外ルール（`*.xlsx`, `workspace/input/*`, `workspace/output/*`, `.env` 等）を緩和・削除しないこと（`samples/dummy/` の明示許可 2 ファイル以外）。
 
 ---
 
