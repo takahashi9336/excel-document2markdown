@@ -27,11 +27,22 @@ def _is_header_cell(cell: LogicalCell, cfg: Stage2Config) -> bool:
     return cell.data.bg_label == "header"
 
 
+def _render_inline_img_html(img: ImageAsset) -> str:
+    """Render a minimal, noise-free inline <img> tag without internal Excel IDs or coordinates."""
+    return f'<img{_attr("src", img.relative_path)}{_attr("alt", "図")}>'
+
+
+def _render_figure_html(img: ImageAsset) -> str:
+    """Render a standalone embedded image figure without internal IDs or auto-captions."""
+    return f'<figure class="image">{_render_inline_img_html(img)}</figure>'
+
+
 def _render_cell_element(
     lcell: LogicalCell,
     cfg: Stage2Config,
     *,
     row_bg_hoisted: str | None,
+    cell_images: list[ImageAsset] | None = None,
 ) -> str:
     sem = cfg.semantic_styles
     d = lcell.data
@@ -63,44 +74,71 @@ def _render_cell_element(
     if sem.enabled and d.is_bold and not d.is_rich_text and not is_th:
         content = f"<strong>{content}</strong>"
 
+    if cell_images:
+        imgs_html = "<br>".join(_render_inline_img_html(img) for img in cell_images)
+        content = f"{content}<br>{imgs_html}" if content else imgs_html
+
     return f"      <{tag}{''.join(attrs)}>{content}</{tag}>"
 
 
-def _render_figure_html(img: ImageAsset) -> str:
-    alt_parts = [img.name or img.image_id]
-    if img.anchor and img.anchor != "unknown":
-        alt_parts.append(f"({img.anchor})")
-    alt_text = " ".join(alt_parts)
+def _interval_overlap(a1: int, a2: int, b1: int, b2: int) -> int:
+    """Return inclusive integer overlap count between [a1, a2] and [b1, b2]."""
+    start = max(a1, b1)
+    end = min(a2, b2)
+    return max(0, end - start + 1)
 
-    fig_attrs = [
-        _attr("data-image-id", img.image_id),
-        _attr("data-name", img.name or img.image_id),
-        _attr("data-anchor", img.anchor),
-        _attr("data-src", img.relative_path),
-    ]
-    inner = f'<img{_attr("src", img.relative_path)}{_attr("alt", alt_text)}>'
-    if img.description and img.description.strip() and img.description.strip() != img.name:
-        inner += f"<figcaption>{html.escape(img.description.strip(), quote=False)}</figcaption>"
-    return f'<figure class="image"{"".join(fig_attrs)}>{inner}</figure>'
+
+def _find_next_separator_after(
+    start_row: int,
+    grid: CompressedGrid,
+    safe_after_rows: set[int],
+) -> int | None:
+    """Find the nearest empty separator row at or after start_row that won't split a rowspan."""
+    for r_idx in range(start_row, grid.compressed_rows - 1):
+        if r_idx in grid.empty_row_indices and r_idx in safe_after_rows:
+            return r_idx
+    return None
 
 
 def _assign_image_positions(
     images: list[ImageAsset],
     grid: CompressedGrid,
-) -> tuple[list[ImageAsset], dict[int, list[ImageAsset]], list[ImageAsset]]:
-    """Map each image to before-table, inline after a safe table row, or after-table."""
+) -> tuple[
+    list[ImageAsset],
+    dict[tuple[int, int], list[ImageAsset]],
+    dict[int, list[ImageAsset]],
+    list[ImageAsset],
+]:
+    """Map each image in 2D to before-table, inside a table cell, after a separator, or after-table.
+
+    Design invariants:
+      - Images anchored on a populated table cell (including empty cells inside a table column)
+        are embedded directly inside that <td> so tables are never split mid-row.
+      - Images anchored in blank separator bands between sections/tables stay at that separator.
+      - Large full-width multi-row overlays or images outside the table's column range are placed
+        at the next empty separator row (end of the current table block) or after </table> so
+        contiguous tables remain intact.
+    """
     before_table: list[ImageAsset] = []
+    cell_images: dict[tuple[int, int], list[ImageAsset]] = {}
     after_row: dict[int, list[ImageAsset]] = {}
     after_table: list[ImageAsset] = []
 
     if not images:
-        return before_table, after_row, after_table
+        return before_table, cell_images, after_row, after_table
 
     if grid.compressed_rows == 0 or not grid.row_excel_bounds:
-        return before_table, after_row, list(images)
+        return before_table, cell_images, after_row, list(images)
 
     first_excel_row = grid.row_excel_bounds[0][0]
     last_excel_row = grid.row_excel_bounds[-1][1]
+
+    # Map every occupied slot (including merged spans) to its LogicalCell origin (row_idx, col_idx)
+    slot_to_origin: dict[tuple[int, int], tuple[int, int]] = {}
+    for origin, lc in grid.cells_by_origin.items():
+        for r in range(lc.row_idx, lc.row_idx + lc.rowspan):
+            for c in range(lc.col_idx, lc.col_idx + lc.colspan):
+                slot_to_origin[(r, c)] = origin
 
     # Row r_idx is safe to insert after iff no LogicalCell spans vertically across r_idx -> r_idx+1
     safe_after_rows = {
@@ -120,24 +158,100 @@ def _assign_image_positions(
             before_table.append(img)
             continue
 
-        # Find the last compressed row starting at or before img.from_row
-        target_row = 0
-        for r_idx, (r_min, _r_max) in enumerate(grid.row_excel_bounds):
-            if r_min <= img.from_row:
-                target_row = r_idx
+        img_r1 = img.from_row
+        img_r2 = max(img_r1, img.to_row if img.to_row is not None else img_r1)
+
+        pop_overlaps: list[tuple[int, int]] = []
+        sep_overlaps: list[tuple[int, int]] = []
+        start_row_idx: int | None = None
+
+        for r_idx, (r_min, r_max) in enumerate(grid.row_excel_bounds):
+            if r_min <= img_r1 <= r_max:
+                start_row_idx = r_idx
+            ov = _interval_overlap(img_r1, img_r2, r_min, r_max)
+            if ov > 0:
+                if r_idx in grid.empty_row_indices:
+                    sep_overlaps.append((r_idx, ov))
+                else:
+                    pop_overlaps.append((r_idx, ov))
+
+        # Case 1: Image sits in a blank separator band (no populated-row overlap, or starts in
+        # a separator band whose overlap outweighs a slight graze on a neighboring row).
+        max_sep_ov = max((ov for _, ov in sep_overlaps), default=0)
+        max_pop_ov = max((ov for _, ov in pop_overlaps), default=0)
+        starts_in_sep = start_row_idx is not None and start_row_idx in grid.empty_row_indices
+        if not pop_overlaps or (starts_in_sep and max_sep_ov > max_pop_ov):
+            if sep_overlaps:
+                best_sep = max(sep_overlaps, key=lambda item: (item[1], -item[0]))[0]
+                if best_sep in safe_after_rows:
+                    after_row.setdefault(best_sep, []).append(img)
+                else:
+                    next_sep = _find_next_separator_after(best_sep, grid, safe_after_rows)
+                    if next_sep is not None:
+                        after_row.setdefault(next_sep, []).append(img)
+                    else:
+                        after_table.append(img)
             else:
-                break
+                # Image fell on an excluded row (e.g. whole-row strikethrough): defer to next break
+                fallback_r = 0
+                for r_idx, (r_min, _r_max) in enumerate(grid.row_excel_bounds):
+                    if r_min <= img_r1:
+                        fallback_r = r_idx
+                    else:
+                        break
+                next_sep = _find_next_separator_after(fallback_r, grid, safe_after_rows)
+                if next_sep is not None:
+                    after_row.setdefault(next_sep, []).append(img)
+                else:
+                    after_table.append(img)
+            continue
 
-        # Advance to nearest safe non-rowspan-breaking boundary if needed
-        while target_row < grid.compressed_rows - 1 and target_row not in safe_after_rows:
-            target_row += 1
+        # Case 2: Image overlaps populated table row(s) — evaluate horizontal placement
+        col_overlaps: list[tuple[int, int]] = []
+        if img.from_col is not None and grid.col_excel_bounds:
+            img_c1 = img.from_col
+            img_c2 = max(img_c1, img.to_col if img.to_col is not None else img_c1)
+            for c_idx, (c_min, c_max) in enumerate(grid.col_excel_bounds):
+                ov = _interval_overlap(img_c1, img_c2, c_min, c_max)
+                if ov > 0:
+                    col_overlaps.append((c_idx, ov))
 
-        if target_row >= grid.compressed_rows - 1:
-            after_table.append(img)
+        # Pick target populated row: prefer the row where img.from_row begins, else max overlap
+        pop_row_set = {r_idx for r_idx, _ in pop_overlaps}
+        if start_row_idx is not None and start_row_idx in pop_row_set:
+            target_r = start_row_idx
         else:
-            after_row.setdefault(target_row, []).append(img)
+            target_r = max(pop_overlaps, key=lambda item: (item[1], -item[0]))[0]
 
-    return before_table, after_row, after_table
+        if col_overlaps:
+            target_c = max(col_overlaps, key=lambda item: (item[1], -item[0]))[0]
+
+            # Check whether this is a huge full-width multi-row overlay rather than a cell image
+            touched_origins = {
+                slot_to_origin.get((r_i, c_i), (r_i, c_i))
+                for r_i, _ in pop_overlaps
+                for c_i, _ in col_overlaps
+            }
+            is_huge_overlay = (
+                len(touched_origins) >= 2
+                and len(pop_overlaps) >= 2
+                and len(col_overlaps) >= 2
+                and grid.compressed_cols > 0
+                and (len(col_overlaps) / grid.compressed_cols) >= 0.75
+            )
+            if not is_huge_overlay:
+                target_pos = slot_to_origin.get((target_r, target_c), (target_r, target_c))
+                cell_images.setdefault(target_pos, []).append(img)
+                continue
+
+        # Horizontally outside the table or huge full-width overlay: defer to end of table block
+        next_sep = _find_next_separator_after(target_r, grid, safe_after_rows)
+        if next_sep is not None:
+            after_row.setdefault(next_sep, []).append(img)
+        else:
+            after_table.append(img)
+
+    return before_table, cell_images, after_row, after_table
 
 
 def render_sheet_html(
@@ -151,9 +265,11 @@ def render_sheet_html(
     cfg: Stage2Config,
     images: list[ImageAsset] | None = None,
 ) -> str:
-    """Render compressed table, inline/trailing embedded images, shapes, and comments as HTML."""
+    """Render compressed table, in-cell/standalone embedded images, shapes, and comments as HTML."""
     active_images = images or []
-    before_imgs, inline_imgs_after_row, after_imgs = _assign_image_positions(active_images, grid)
+    before_imgs, cell_imgs, inline_imgs_after_row, after_imgs = _assign_image_positions(
+        active_images, grid
+    )
 
     lines: list[str] = [
         f"<section{_attr('data-book', book_name)}"
@@ -206,15 +322,27 @@ def render_sheet_html(
                     if pos in grid.covered_slots:
                         continue
                     lcell = grid.cells_by_origin.get(pos)
+                    slot_imgs = cell_imgs.get(pos)
                     if lcell is None:
-                        lines.append("      <td></td>")
+                        if slot_imgs:
+                            imgs_html = "<br>".join(
+                                _render_inline_img_html(img) for img in slot_imgs
+                            )
+                            lines.append(f"      <td>{imgs_html}</td>")
+                        else:
+                            lines.append("      <td></td>")
                     else:
                         lines.append(
-                            _render_cell_element(lcell, cfg, row_bg_hoisted=row_bg_hoisted)
+                            _render_cell_element(
+                                lcell,
+                                cfg,
+                                row_bg_hoisted=row_bg_hoisted,
+                                cell_images=slot_imgs,
+                            )
                         )
                 lines.append("    </tr>")
 
-            # Emit any embedded images anchored right after this table row
+            # Emit any standalone embedded images anchored on a separator boundary
             for img in inline_imgs_after_row.get(r_idx, []):
                 lines.append(
                     f'    <tr class="embedded-image"><td{colspan_all}>'

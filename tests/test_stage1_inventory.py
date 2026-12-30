@@ -25,15 +25,19 @@ def test_ooxml_drawing_extraction_details(dummy_suite) -> None:
     assert hybrid.counts.textboxes == 1
     assert hybrid.counts.group_shapes == 1
     assert hybrid.counts.connectors == 1
-    assert hybrid.counts.images == 1
-    assert hybrid.counts.total_visual_objects == 5
+    assert hybrid.counts.images == 2
+    assert hybrid.counts.total_visual_objects == 6
 
-    # Verify embedded image binary resolved via drawing1.xml.rels -> xl/media/image1.png
+    # Verify embedded image binaries resolved via drawing1.xml.rels -> xl/media/image*.png
     pics = [s for s in hybrid.shapes if s.kind == "picture"]
-    assert len(pics) == 1
+    assert len(pics) == 2
     assert pics[0].name == "画面イメージ_受注登録"
     assert pics[0].image_media_path == "xl/media/image1.png"
     assert pics[0].image_bytes is not None and pics[0].image_bytes.startswith(b"\x89PNG")
+    assert pics[1].name == "Picture 99"
+    assert pics[1].description == "IMG_INTERNAL_UUID_9999"
+    assert pics[1].image_media_path == "xl/media/image2.png"
+    assert pics[1].image_bytes is not None and pics[1].image_bytes.startswith(b"\x89PNG")
 
     # Verify in-shape strikethrough was cleanly separated from active text
     grouped_shapes = [s for s in hybrid.shapes if s.group_path == ["承認フローグループ"]]
@@ -84,7 +88,7 @@ def test_stage1_scan_dummy_suite_classifications_and_metrics(dummy_suite) -> Non
     assert hybrid.metrics.textboxes == 1
     assert hybrid.metrics.group_shapes == 1
     assert hybrid.metrics.connectors == 1
-    assert hybrid.metrics.images == 1
+    assert hybrid.metrics.images == 2
     assert hybrid.metrics.comments == 1
     assert hybrid.metrics.formulas == 2
 

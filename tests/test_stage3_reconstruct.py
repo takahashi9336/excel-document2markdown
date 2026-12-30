@@ -186,6 +186,7 @@ def test_stage3_mock_provider_reconstruction_retry_and_error_isolation(
     # Verify 1 sheet = 1 Markdown, outer code fences stripped, and image assets copied
     md_book_dir = run_dir / "stage3" / "markdown" / "01_sample_system_spec"
     assert (md_book_dir / "assets" / "03_画面詳細仕様_受注登録_img01.png").is_file()
+    assert (md_book_dir / "assets" / "03_画面詳細仕様_受注登録_img02.png").is_file()
     hybrid_md = (md_book_dir / "03_画面詳細仕様_受注登録.md").read_text(encoding="utf-8")
     assert not hybrid_md.startswith("```")
     assert hybrid_md.count("generated_by: mock") == 1
@@ -193,7 +194,7 @@ def test_stage3_mock_provider_reconstruction_retry_and_error_isolation(
     # Verify INDEX.md links, image count note, and diagram_heavy advisory note
     index_md = (md_book_dir / "INDEX.md").read_text(encoding="utf-8")
     assert "[画面詳細仕様_受注登録](./03_画面詳細仕様_受注登録.md)" in index_md
-    assert "埋め込み画像 1枚 (./assets/)" in index_md
+    assert "埋め込み画像 2枚 (./assets/)" in index_md
     assert "図形主体シート" in index_md
 
 

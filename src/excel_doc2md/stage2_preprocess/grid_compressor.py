@@ -31,6 +31,7 @@ class CompressedGrid:
     covered_slots: set[tuple[int, int]] = field(default_factory=set)
     empty_row_indices: set[int] = field(default_factory=set)
     row_excel_bounds: list[tuple[int, int]] = field(default_factory=list)
+    col_excel_bounds: list[tuple[int, int]] = field(default_factory=list)
 
 
 def compress_grid(
@@ -94,14 +95,20 @@ def compress_grid(
     if not non_empty_col_indices:
         return CompressedGrid(original_rows=orig_rows, original_cols=orig_cols)
 
-    # 2. Collapse adjacent columns with identical owner signatures across every row
+    # 2. Collapse adjacent columns with identical owner signatures across every row,
+    #    tracking original Excel (min_col, max_col) per surviving column
     kept_col_indices: list[int] = []
+    col_excel_bounds: list[tuple[int, int]] = []
     prev_col_sig: tuple[tuple[int, int] | None, ...] | None = None
     for ci in non_empty_col_indices:
+        excel_col = min_c + ci
         col_sig = tuple(owner_grid[ri][ci] for ri in range(orig_rows))
         if cfg.compress_grid_padding and prev_col_sig is not None and col_sig == prev_col_sig:
+            prev_c_min, _ = col_excel_bounds[-1]
+            col_excel_bounds[-1] = (prev_c_min, excel_col)
             continue
         kept_col_indices.append(ci)
+        col_excel_bounds.append((excel_col, excel_col))
         prev_col_sig = col_sig
 
     # Project owner matrix onto kept columns
@@ -209,4 +216,5 @@ def compress_grid(
         covered_slots=covered_slots,
         empty_row_indices=empty_row_indices,
         row_excel_bounds=row_excel_bounds,
+        col_excel_bounds=col_excel_bounds,
     )

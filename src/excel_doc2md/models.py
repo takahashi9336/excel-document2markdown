@@ -132,7 +132,9 @@ class ImageAsset(BaseModel):
     description: str = ""
     anchor: str = "unknown"
     from_row: int | None = None
+    from_col: int | None = None
     to_row: int | None = None
+    to_col: int | None = None
     relative_path: str  # Relative to sheets/ or markdown book dir, e.g. "assets/03_sheet_img01.png"
     media_source: str = ""
     content_ext: str = ""

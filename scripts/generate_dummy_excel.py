@@ -398,6 +398,24 @@ def _drawing_xml_hybrid() -> bytes:
     <xdr:clientData/>
   </xdr:twoCellAnchor>
 
+  <!-- Embedded image placed directly inside a table cell (row 14, cols 17..25 = 仕様・備考) -->
+  <xdr:twoCellAnchor>
+    <xdr:from><xdr:col>16</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>13</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+    <xdr:to><xdr:col>24</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>13</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
+    <xdr:pic>
+      <xdr:nvPicPr>
+        <xdr:cNvPr id="702" name="Picture 99" descr="IMG_INTERNAL_UUID_9999"/>
+        <xdr:cNvPicPr/>
+      </xdr:nvPicPr>
+      <xdr:blipFill>
+        <a:blip r:embed="rId2"/>
+        <a:stretch><a:fillRect/></a:stretch>
+      </xdr:blipFill>
+      <xdr:spPr/>
+    </xdr:pic>
+    <xdr:clientData/>
+  </xdr:twoCellAnchor>
+
   <!-- Standalone callout/textbox shape -->
   <xdr:twoCellAnchor>
     <xdr:from><xdr:col>16</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>18</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
@@ -729,7 +747,10 @@ def _create_main_workbook(path: Path) -> None:
             "xl/worksheets/sheet5.xml": ("xl/drawings/drawing2.xml", _drawing_xml_diagram_heavy()),
         },
         drawing_media={
-            "xl/drawings/drawing1.xml": [("rId1", "image1.png", _DUMMY_PNG_BYTES)],
+            "xl/drawings/drawing1.xml": [
+                ("rId1", "image1.png", _DUMMY_PNG_BYTES),
+                ("rId2", "image2.png", _DUMMY_PNG_BYTES),
+            ],
         },
         cached_formulas={
             "xl/worksheets/sheet3.xml": [("M17", "1500")],

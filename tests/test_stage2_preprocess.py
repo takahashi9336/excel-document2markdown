@@ -107,21 +107,42 @@ def test_stage2_preprocess_hybrid_sheet_full_fidelity(dummy_suite, tmp_path: Pat
     assert '<aside class="shapes"' in html_text
     assert 'data-group="承認フローグループ"' in html_text
 
-    # Embedded image extracted to sheets/assets/ and placed inline between row 5 and row 10!
-    assert len(source_doc.images) == 1
-    img_meta = source_doc.images[0]
-    assert img_meta.name == "画面イメージ_受注登録"
-    assert img_meta.relative_path == "assets/03_画面詳細仕様_受注登録_img01.png"
-    assert len(hybrid_summary.image_assets) == 1
-    saved_img_path = stage2_dir / hybrid_summary.image_assets[0]
-    assert saved_img_path.is_file()
-    assert saved_img_path.read_bytes().startswith(b"\x89PNG")
+    # Embedded images extracted to sheets/assets/:
+    # - img01 sits in blank band between row 5 and row 10 (standalone figure)
+    # - img02 sits inside row 14 仕様・備考 cell (embedded directly inside <td>, no table split!)
+    assert len(source_doc.images) == 2
+    img1_meta, img2_meta = source_doc.images
+    assert img1_meta.name == "画面イメージ_受注登録"
+    assert img1_meta.relative_path == "assets/03_画面詳細仕様_受注登録_img01.png"
+    assert img2_meta.name == "Picture 99"
+    assert img2_meta.description == "IMG_INTERNAL_UUID_9999"
+    assert img2_meta.from_row == 14 and img2_meta.from_col == 17 and img2_meta.to_col == 25
+    assert img2_meta.relative_path == "assets/03_画面詳細仕様_受注登録_img02.png"
 
-    # Inline <figure> appears AFTER 対象API (row 5) and BEFORE 1.1 入力項目一覧 (row 10)
+    assert len(hybrid_summary.image_assets) == 2
+    for asset_rel in hybrid_summary.image_assets:
+        saved_img_path = stage2_dir / asset_rel
+        assert saved_img_path.is_file()
+        assert saved_img_path.read_bytes().startswith(b"\x89PNG")
+
+    # Standalone img01 appears AFTER 対象API (row 5) and BEFORE 1.1 入力項目一覧 (row 10)
     pos_api = html_text.index("/api/v1/orders")
-    pos_img = html_text.index('src="assets/03_画面詳細仕様_受注登録_img01.png"')
+    pos_img1 = html_text.index('src="assets/03_画面詳細仕様_受注登録_img01.png"')
     pos_sec = html_text.index("1.1 入力項目一覧")
-    assert pos_api < pos_img < pos_sec
+    assert pos_api < pos_img1 < pos_sec
+
+    # In-table img02 is embedded directly inside the row 14 仕様・備考 <td> cell, NOT a new <tr>
+    assert len(doc.xpath("//tr[@class='embedded-image']")) == 1
+    td_with_img2 = doc.xpath("//td[.//img[@src='assets/03_画面詳細仕様_受注登録_img02.png']]")
+    assert len(td_with_img2) == 1
+    assert "新仕様: 90日保持" in td_with_img2[0].text_content()
+
+    # Noisy internal Excel image IDs / names / UUID descriptions / <figcaption> are NOT in HTML
+    assert "IMG_INTERNAL_UUID_9999" not in html_text
+    assert "Picture 99" not in html_text
+    assert "<figcaption" not in html_text
+    assert not doc.xpath("//figure[@data-image-id or @data-anchor or @data-name]")
+    assert not doc.xpath("//img[@data-image-id or @data-anchor or @data-name]")
 
     # --- 2. Clean text_table sheet: テーブル定義_受注 (21 grid cols -> 4 logical cols!) ---
     table_summary = by_name["テーブル定義_受注"]
@@ -191,3 +212,109 @@ def test_stage2_cli_invocation(dummy_suite, tmp_path: Path) -> None:
     r2 = runner.invoke(cli_main, ["stage2", "--output", str(out_dir)])
     assert r2.exit_code == 0, r2.output
     assert "Stage 2 completed: 2 workbooks, 4 sheets preprocessed" in r2.output
+
+
+def test_stage2_image_2d_placement_edge_cases() -> None:
+    """Verify empty image-only table columns, merged cell anchors, and full-width overlays."""
+    from excel_doc2md.config import Stage2Config
+    from excel_doc2md.models import ImageAsset
+    from excel_doc2md.stage2_preprocess.cell_extractor import ExtractedCell
+    from excel_doc2md.stage2_preprocess.grid_compressor import compress_grid
+    from excel_doc2md.stage2_preprocess.html_renderer import render_sheet_html
+
+    def _cell(r: int, c: int, text: str, bg: str | None = None) -> ExtractedCell:
+        return ExtractedCell(
+            row=r,
+            col=c,
+            coord=f"R{r}C{c}",
+            plain_text=text,
+            inner_html=text,
+            bg_label=bg,
+        )
+
+    # 3-col table: No (col 1) | 項目 (col 2) | 画面イメージ (cols 3..4, empty in data rows!)
+    cells = {
+        (1, 1): _cell(1, 1, "No", bg="header"),
+        (1, 2): _cell(1, 2, "項目", bg="header"),
+        (1, 3): _cell(1, 3, "画面イメージ", bg="header"),
+        (2, 1): _cell(2, 1, "1"),
+        (2, 2): _cell(2, 2, "ログイン"),
+        # (2, 3..4) is empty — ONLY an image sits here!
+        (3, 1): _cell(3, 1, "2"),
+        (3, 2): _cell(3, 2, "受注登録"),
+        # (3, 3..4) is empty — ONLY an image sits here!
+    }
+    merged_ranges = [(1, 3, 1, 4)]
+    cfg = Stage2Config()
+    grid = compress_grid(cells, merged_ranges, cfg)
+    assert grid.compressed_rows == 3
+    assert grid.compressed_cols == 3
+    assert grid.col_excel_bounds == [(1, 1), (2, 2), (3, 4)]
+
+    images = [
+        # Image in empty cell of row 2, cols 3..4 (slightly grazing row 3 bottom border)
+        ImageAsset(
+            image_id="img_01",
+            name="Picture 1",
+            anchor="R2C3-R3C4",
+            from_row=2,
+            from_col=3,
+            to_row=3,
+            to_col=4,
+            relative_path="assets/icon_login.png",
+        ),
+        # Image in empty cell of row 3, col 4 (right half of cols 3..4)
+        ImageAsset(
+            image_id="img_02",
+            name="Picture 2",
+            anchor="R3C4-R3C4",
+            from_row=3,
+            from_col=4,
+            to_row=3,
+            to_col=4,
+            relative_path="assets/icon_order.png",
+        ),
+        # Huge full-width multi-row overlay covering all 3 cols across rows 2..3
+        ImageAsset(
+            image_id="img_03",
+            name="Picture 3",
+            anchor="R2C1-R3C4",
+            from_row=2,
+            from_col=1,
+            to_row=3,
+            to_col=4,
+            relative_path="assets/full_overlay.png",
+        ),
+    ]
+
+    html_text = render_sheet_html(
+        book_name="dummy.xlsx",
+        sheet_name="一覧",
+        classification="hybrid",
+        grid=grid,
+        shapes=[],
+        comments=[],
+        cfg=cfg,
+        images=images,
+    )
+    doc = lxml_html.fromstring(html_text)
+
+    # Zero <tr class="embedded-image"> rows splitting the table!
+    assert len(doc.xpath("//tr[@class='embedded-image']")) == 0
+    rows = doc.xpath("//table/tr")
+    assert len(rows) == 3
+
+    # Row 2 col 3 has icon_login.png directly inside its <td>
+    row2_tds = rows[1].xpath("./td")
+    assert len(row2_tds) == 3
+    assert row2_tds[2].xpath(".//img[@src='assets/icon_login.png']")
+
+    # Row 3 col 3 has icon_order.png directly inside its <td>
+    row3_tds = rows[2].xpath("./td")
+    assert len(row3_tds) == 3
+    assert row3_tds[2].xpath(".//img[@src='assets/icon_order.png']")
+
+    # Huge full-width overlay was deferred cleanly to <figure> AFTER </table>
+    after_figs = doc.xpath("//section/figure[@class='image']//img[@src='assets/full_overlay.png']")
+    assert len(after_figs) == 1
+
