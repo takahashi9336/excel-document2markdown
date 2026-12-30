@@ -97,13 +97,15 @@ class BedrockClaudeProvider(LLMProvider):
         if self._boto3_client is not None:
             return "boto3", self._boto3_client
 
-        # Guard against empty AWS_BEARER_TOKEN_BEDROCK="" breaking SigV4 auth
+        # Guard against empty env vars (e.g. `AWS_PROFILE=` or `AWS_BEARER_TOKEN_BEDROCK=`
+        # copied from .env) causing boto3 ProfileNotFound: () or breaking SigV4 auth.
+        for env_key in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_BEARER_TOKEN_BEDROCK"):
+            raw_val = os.environ.get(env_key)
+            if raw_val is not None and not raw_val.strip():
+                os.environ.pop(env_key, None)
+
         raw_bearer = os.environ.get("AWS_BEARER_TOKEN_BEDROCK")
-        if raw_bearer is not None and not raw_bearer.strip():
-            os.environ.pop("AWS_BEARER_TOKEN_BEDROCK", None)
-            bearer_token = None
-        else:
-            bearer_token = raw_bearer.strip() if raw_bearer else None
+        bearer_token = raw_bearer.strip() if raw_bearer else None
 
         # Prefer boto3 bedrock-runtime converse API: works across Claude 4.x/5.x models,
         # natively supports AWS_BEARER_TOKEN_BEDROCK (boto3>=1.39), with 300s read timeout.

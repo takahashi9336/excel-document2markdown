@@ -243,6 +243,39 @@ def test_bedrock_claude_provider_anthropic_and_boto3_adapters() -> None:
     assert "temperature" not in captured_boto["inferenceConfig"]
 
 
+def test_bedrock_sanitizes_empty_aws_env_vars(monkeypatch: Any) -> None:
+    import os
+    import sys
+
+    monkeypatch.setenv("AWS_PROFILE", "")
+    monkeypatch.setenv("AWS_DEFAULT_PROFILE", "   ")
+    monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "dummy-bearer-token")
+
+    created_session_kwargs: dict[str, Any] = {}
+
+    class _FakeSession:
+        def __init__(self, **kwargs: Any) -> None:
+            created_session_kwargs.update(kwargs)
+
+        def client(self, service: str, **kwargs: Any) -> Any:
+            return SimpleNamespace(service=service, kwargs=kwargs)
+
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(Session=_FakeSession))
+    monkeypatch.setitem(
+        sys.modules,
+        "botocore.config",
+        SimpleNamespace(Config=lambda **kw: kw),
+    )
+
+    cfg = BedrockClaudeConfig(region="ap-northeast-1", model_id="jp.anthropic.claude-test")
+    provider = BedrockClaudeProvider(cfg)
+    backend, _ = provider._ensure_client()
+    assert backend == "boto3"
+    assert "AWS_PROFILE" not in os.environ
+    assert "AWS_DEFAULT_PROFILE" not in os.environ
+    assert created_session_kwargs == {"region_name": "ap-northeast-1"}
+
+
 def test_openai_compatible_provider_adapter() -> None:
     cfg = OpenAICompatibleConfig(
         base_url="http://localhost:11434/v1",
