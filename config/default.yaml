@@ -76,7 +76,7 @@ stage3:
   prompt_template: prompts/reconstruct_default.md
   # 1リクエストあたりの最大入力文字数目安（超過時は論理セクション単位で分割）
   chunk_char_limit: 24000
-  # 出力Markdownの既定パラメータ
+  # 出力Markdownの既定パラメータ（temperature は openai_compatible 向け。Bedrock Claude では送信しない）
   max_output_tokens: 8192
   temperature: 0.0
   retry_max_attempts: 3

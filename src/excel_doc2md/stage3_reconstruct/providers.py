@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -66,10 +67,14 @@ def call_with_retry(
 
 
 class BedrockClaudeProvider(LLMProvider):
-    """AWS Bedrock adapter for Anthropic Claude (supports AnthropicBedrock or boto3 converse).
+    """AWS Bedrock adapter for Anthropic Claude (supports boto3 converse and AnthropicBedrock).
 
-    Authentication relies exclusively on the standard AWS credential chain
-    (AWS_PROFILE, IAM role, or environment variables). Never hardcode secrets.
+    Authentication supports:
+      - Amazon Bedrock API key via AWS_BEARER_TOKEN_BEDROCK environment variable (.env)
+      - Standard AWS credential chain (AWS_PROFILE, IAM role, AWS_ACCESS_KEY_ID, etc.)
+
+    Note: Sampling parameters (temperature / top_p / top_k) are intentionally NOT sent to
+    Claude on Bedrock because Anthropic SDK 1.x/2.x and Claude 4.7+/5.x removed them.
     """
 
     provider_name = "bedrock_claude"
@@ -92,28 +97,47 @@ class BedrockClaudeProvider(LLMProvider):
         if self._boto3_client is not None:
             return "boto3", self._boto3_client
 
-        # Prefer AnthropicBedrock SDK if installed
+        # Guard against empty AWS_BEARER_TOKEN_BEDROCK="" breaking SigV4 auth
+        raw_bearer = os.environ.get("AWS_BEARER_TOKEN_BEDROCK")
+        if raw_bearer is not None and not raw_bearer.strip():
+            os.environ.pop("AWS_BEARER_TOKEN_BEDROCK", None)
+            bearer_token = None
+        else:
+            bearer_token = raw_bearer.strip() if raw_bearer else None
+
+        # Prefer boto3 bedrock-runtime converse API: works across Claude 4.x/5.x models,
+        # natively supports AWS_BEARER_TOKEN_BEDROCK (boto3>=1.39), with 300s read timeout.
+        try:
+            import boto3
+            from botocore.config import Config as BotocoreConfig
+
+            session_kwargs: dict[str, Any] = {"region_name": self._cfg.region}
+            if self._cfg.profile_name and not bearer_token:
+                session_kwargs["profile_name"] = self._cfg.profile_name
+            session = boto3.Session(**session_kwargs)
+            self._boto3_client = session.client(
+                "bedrock-runtime",
+                config=BotocoreConfig(
+                    read_timeout=300,
+                    connect_timeout=30,
+                    retries={"max_attempts": 1},
+                ),
+            )
+            return "boto3", self._boto3_client
+        except ImportError:
+            pass
+
+        # Fallback to AnthropicBedrock SDK if boto3 is unavailable
         try:
             from anthropic import AnthropicBedrock
 
             kwargs: dict[str, Any] = {"aws_region": self._cfg.region}
-            if self._cfg.profile_name:
+            if bearer_token:
+                kwargs["api_key"] = bearer_token
+            elif self._cfg.profile_name:
                 kwargs["aws_profile"] = self._cfg.profile_name
             self._anthropic_client = AnthropicBedrock(**kwargs)
             return "anthropic", self._anthropic_client
-        except ImportError:
-            pass
-
-        # Fallback to boto3 Bedrock Runtime converse API
-        try:
-            import boto3
-
-            session_kwargs: dict[str, Any] = {"region_name": self._cfg.region}
-            if self._cfg.profile_name:
-                session_kwargs["profile_name"] = self._cfg.profile_name
-            session = boto3.Session(**session_kwargs)
-            self._boto3_client = session.client("bedrock-runtime")
-            return "boto3", self._boto3_client
         except ImportError as exc:
             raise RuntimeError(
                 "AWS Bedrock dependencies are not installed. "
@@ -128,6 +152,7 @@ class BedrockClaudeProvider(LLMProvider):
         max_output_tokens: int,
         temperature: float,
     ) -> LLMResponse:
+        del temperature  # Intentionally unused: removed in Anthropic SDK 1.x/2.x & Claude 4.7+/5.x
         if not self._cfg.model_id:
             raise ValueError("stage3.bedrock_claude.model_id must not be empty.")
 
@@ -137,7 +162,6 @@ class BedrockClaudeProvider(LLMProvider):
             resp = client.messages.create(
                 model=self._cfg.model_id,
                 max_tokens=max_output_tokens,
-                temperature=temperature,
                 system=system_prompt,
                 messages=[{"role": "user", "content": user_prompt}],
             )
@@ -160,10 +184,7 @@ class BedrockClaudeProvider(LLMProvider):
             modelId=self._cfg.model_id,
             system=[{"text": system_prompt}],
             messages=[{"role": "user", "content": [{"text": user_prompt}]}],
-            inferenceConfig={
-                "maxTokens": max_output_tokens,
-                "temperature": temperature,
-            },
+            inferenceConfig={"maxTokens": max_output_tokens},
         )
         content_blocks = resp.get("output", {}).get("message", {}).get("content", [])
         text_parts = [b["text"] for b in content_blocks if isinstance(b, dict) and "text" in b]

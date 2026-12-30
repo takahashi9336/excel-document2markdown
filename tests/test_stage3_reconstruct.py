@@ -220,6 +220,7 @@ def test_bedrock_claude_provider_anthropic_and_boto3_adapters() -> None:
     assert res_anth.output_tokens == 80
     assert captured_anthropic["model"] == cfg.model_id
     assert captured_anthropic["system"] == "SYS"
+    assert "temperature" not in captured_anthropic
 
     # 2. Mock boto3 bedrock-runtime converse client
     captured_boto: dict[str, Any] = {}
@@ -239,6 +240,7 @@ def test_bedrock_claude_provider_anthropic_and_boto3_adapters() -> None:
     assert res_boto.input_tokens == 250
     assert res_boto.output_tokens == 60
     assert captured_boto["modelId"] == cfg.model_id
+    assert "temperature" not in captured_boto["inferenceConfig"]
 
 
 def test_openai_compatible_provider_adapter() -> None:
