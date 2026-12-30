@@ -26,7 +26,8 @@ uv venv .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 # AWS Bedrock を使う場合: -e ".[bedrock,dev]"
 # ローカルLLM (OpenAI互換) を使う場合: -e ".[openai,dev]"
-# 日本語形態素解析 (sudachipy) も入れる場合: -e ".[ja,dev]" （または ".[all,dev]"）
+# ローカル Web UI を使う場合: -e ".[ui,dev]" （Bedrock 併用なら ".[bedrock,ui,dev]"）
+# 日本語形態素解析 (sudachipy) も入れる場合: -e ".[ja,dev]" （全部入りは ".[all,dev]"）
 ```
 
 **標準 `venv` + `pip` を使う場合（Windows PowerShell 例）:**
@@ -109,7 +110,19 @@ excel-doc2md runs
    ```
    - `FAIL` が 1 件でもあれば終了コード 1 で落としたい場合（CI・自動化向け）は `--strict` を付与します。
 
-### 4. 自動テストの実行
+### 4. ローカル Web UI ワークベンチで操作する
+
+ブラウザ上で「Excel アップロード → Stage 1 シート仕分け（`右を除外 →` 含む）→ Stage 2 HTML プレビュー＆コメント切替 → Stage 3 実行・Markdown 編集＆画像挿入パレット・ZIP 出力 → Stage 4 検品＆逆引きジャンプ」を一貫して操作できます（完全オフライン・`127.0.0.1` のみバインド）。
+
+```bash
+# [ui] 追加パッケージを導入（Bedrock 併用時は ".[bedrock,ui]"）
+uv pip install --python .venv/bin/python -e ".[ui]"
+
+# ローカル Web UI を起動（既定: http://127.0.0.1:8765 を自動で開きます）
+excel-doc2md ui
+```
+
+### 5. 自動テストの実行
 
 ```bash
 pytest -v

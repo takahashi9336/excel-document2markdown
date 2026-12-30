@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>excel-document2markdown — ローカル変換ワークベンチ</title>
+  <meta name="description" content="Excel方眼紙設計書をAI可読Markdownへ変換・仕分け・編集・検品するローカルワークベンチUI">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23171b24'/%3E%3Ctext x='16' y='21' text-anchor='middle' fill='%23fff' font-family='monospace' font-size='13' font-weight='700'%3EMD%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="btn-toggle-sidebar" class="btn-icon" title="サイドバー切替" aria-label="サイドバー切替">☰</button>
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">MD</span>
+          <div class="brand-text">
+            <h1>excel-document2markdown</h1>
+            <span class="brand-sub" id="app-version">Local Workbench</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <div id="active-run-breadcrumb" class="run-breadcrumb">
+          <span class="muted">左メニューから案件を選択するか、設計書をアップロードして開始してください</span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div id="job-status-pill" class="job-pill hidden" role="status" aria-live="polite">
+          <span class="spinner" id="job-spinner"></span>
+          <span id="job-status-text">実行中...</span>
+        </div>
+        <a id="btn-topbar-zip" class="btn btn-secondary hidden" href="#" download>ZIP ダウンロード</a>
+        <button id="btn-refresh" class="btn btn-ghost" title="最新状態を再読込">再読込</button>
+      </div>
+    </header>
+
+    <div class="workspace-body">
+      <!-- Left Sidebar: Projects & Run History -->
+      <aside id="sidebar" class="sidebar">
+        <section class="sidebar-section">
+          <div class="sidebar-heading">
+            <h2>案件・ファイル投入</h2>
+          </div>
+          <div class="field-group">
+            <label for="project-select">既存案件 (`workspace/input`)</label>
+            <select id="project-select" class="input-control"></select>
+          </div>
+          <div class="field-group">
+            <label for="new-project-name">新規案件名（または追加先）</label>
+            <input id="new-project-name" type="text" class="input-control" placeholder="例: order_system_v2">
+          </div>
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Excelファイルをドロップまたは選択">
+            <input id="file-input" type="file" multiple accept=".xlsx,.xlsm,.xls,.xlsb,.ods" hidden>
+            <div class="dropzone-title">Excelファイルをドロップ</div>
+            <div class="dropzone-hint">.xlsx / .xlsm / .xls（クリックで選択）</div>
+          </div>
+          <div id="project-file-summary" class="project-file-summary"></div>
+        </section>
+
+        <section class="sidebar-section sidebar-runs">
+          <div class="sidebar-heading">
+            <h2>実行履歴 (`output`)</h2>
+            <span id="runs-count" class="count-tag">0</span>
+          </div>
+          <div id="runs-list" class="runs-list"></div>
+        </section>
+      </aside>
+
+      <!-- Main Stage Area -->
+      <main class="main-panel">
+        <!-- 4-Stage Stepper -->
+        <nav class="stepper" aria-label="パイプラインステージ">
+          <button class="step-tab active" data-stage="stage1" id="tab-stage1">
+            <span class="step-num">1</span>
+            <span class="step-meta">
+              <span class="step-title">棚卸し・シート仕分け</span>
+              <span class="step-sub" id="step-sub-stage1">未実行</span>
+            </span>
+          </button>
+          <button class="step-tab" data-stage="stage2" id="tab-stage2">
+            <span class="step-num">2</span>
+            <span class="step-meta">
+              <span class="step-title">前処理・HTML確認</span>
+              <span class="step-sub" id="step-sub-stage2">未実行</span>
+            </span>
+          </button>
+          <button class="step-tab" data-stage="stage3" id="tab-stage3">
+            <span class="step-num">3</span>
+            <span class="step-meta">
+              <span class="step-title">Markdown生成・編集</span>
+              <span class="step-sub" id="step-sub-stage3">未実行</span>
+            </span>
+          </button>
+          <button class="step-tab" data-stage="stage4" id="tab-stage4">
+            <span class="step-num">4</span>
+            <span class="step-meta">
+              <span class="step-title">検品・逆引きレビュー</span>
+              <span class="step-sub" id="step-sub-stage4">未実行</span>
+            </span>
+          </button>
+        </nav>
+
+        <!-- Toast / Banner Notification -->
+        <div id="banner-area" class="banner-area hidden" role="alert"></div>
+
+        <!-- ==================== STAGE 1 ==================== -->
+        <section id="panel-stage1" class="stage-panel active">
+          <div class="action-bar">
+            <div class="action-controls">
+              <label class="checkbox-label">
+                <input type="checkbox" id="s1-convert-legacy">
+                <span>.xls / .xlsb 自動変換</span>
+              </label>
+              <select id="s1-converter-backend" class="input-control input-compact" title="変換バックエンド">
+                <option value="auto">自動 (LibreOffice / Excel COM)</option>
+                <option value="excel_com">Windows Excel COM</option>
+                <option value="libreoffice">LibreOffice (soffice)</option>
+              </select>
+              <label class="checkbox-label">
+                <input type="checkbox" id="s1-snapshot-input">
+                <span>入力スナップショット保存</span>
+              </label>
+            </div>
+            <div class="action-buttons">
+              <button id="btn-run-stage1" class="btn btn-primary">Stage 1 実行（新規ラン）</button>
+            </div>
+          </div>
+
+          <div id="s1-content" class="panel-body">
+            <div class="empty-state">
+              <h3>Stage 1: 設計書棚卸しとシート仕分け</h3>
+              <p>左サイドバーで案件を選択（または Excel をアップロード）し、「Stage 1 実行」を押すと、全ブックのシート一覧・書式プロファイル・非対応ファイルが表示されます。</p>
+              <p>実行後はチェックボックスや「右を除外 →」ボタン（<code>OLD⇒</code> 等の仕切りシート対策）で処理対象を柔軟に絞り込めます。</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== STAGE 2 ==================== -->
+        <section id="panel-stage2" class="stage-panel">
+          <div class="action-bar">
+            <div class="action-controls">
+              <label class="checkbox-label" title="変更履歴コメントがノイズになる設計書ではオフにできます">
+                <input type="checkbox" id="s2-extract-comments" checked>
+                <span>セルコメント抽出</span>
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" id="s2-exclude-strike" checked>
+                <span>取り消し線除外</span>
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" id="s2-extract-images" checked>
+                <span>埋め込み画像抽出</span>
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" id="s2-clean">
+                <span>既存出力を掃除 (--clean)</span>
+              </label>
+              <input id="s2-sheet-filter" type="text" class="input-control input-compact" placeholder="シート名フィルタ（任意）">
+            </div>
+            <div class="action-buttons">
+              <button id="btn-run-stage2" class="btn btn-primary">Stage 2 実行</button>
+            </div>
+          </div>
+
+          <div id="s2-content" class="panel-body split-layout">
+            <div class="empty-state">
+              <h3>Stage 2: ローカル前処理 &amp; 中間HTMLプレビュー</h3>
+              <p>Stage 1 で選択したシートを空白圧縮・結合再計算・取り消し線除外して中間 HTML を生成します。</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== STAGE 3 ==================== -->
+        <section id="panel-stage3" class="stage-panel">
+          <div class="action-bar">
+            <div class="action-controls">
+              <label class="inline-label" for="s3-mode">モード</label>
+              <select id="s3-mode" class="input-control input-compact">
+                <option value="export_only">export_only（プロンプト出力のみ・安全）</option>
+                <option value="bedrock_claude">bedrock_claude（AWS Bedrock Claude）</option>
+                <option value="openai_compatible">openai_compatible（ローカルLLM）</option>
+              </select>
+              <input id="s3-book-filter" type="text" class="input-control input-compact" placeholder="ブック絞り込み（任意）">
+              <input id="s3-sheet-filter" type="text" class="input-control input-compact" placeholder="シート絞り込み（任意）">
+              <label class="checkbox-label">
+                <input type="checkbox" id="s3-clean">
+                <span>--clean</span>
+              </label>
+            </div>
+            <div class="action-buttons">
+              <a id="btn-s3-zip" class="btn btn-secondary hidden" href="#" download>Markdown 一括ZIP</a>
+              <button id="btn-run-stage3" class="btn btn-primary">Stage 3 実行</button>
+            </div>
+          </div>
+
+          <div id="s3-content" class="panel-body split-layout">
+            <div class="empty-state">
+              <h3>Stage 3: LLM Markdown再構成 &amp; エディタ</h3>
+              <p>Stage 2 完了後に実行できます。生成された Markdown は画像付きでリアルタイムプレビューしながら直接編集・保存できます。</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== STAGE 4 ==================== -->
+        <section id="panel-stage4" class="stage-panel">
+          <div class="action-bar">
+            <div class="action-controls">
+              <input id="s4-book-filter" type="text" class="input-control input-compact" placeholder="ブック絞り込み（任意）">
+              <input id="s4-sheet-filter" type="text" class="input-control input-compact" placeholder="シート絞り込み（任意）">
+              <label class="checkbox-label">
+                <input type="checkbox" id="s4-clean">
+                <span>--clean</span>
+              </label>
+            </div>
+            <div class="action-buttons">
+              <button id="btn-run-stage4" class="btn btn-primary">Stage 4 検品実行</button>
+            </div>
+          </div>
+
+          <div id="s4-content" class="panel-body">
+            <div class="empty-state">
+              <h3>Stage 4: 3層ハイブリッド検品 &amp; 元セル逆引き</h3>
+              <p>Stage 2 正本（<code>source.json</code>）と Stage 3 生成 Markdown を照合し、識別子・日本語キーワードの欠落や省略表現を元セル座標／図形ID付きで可視化します。</p>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script src="/static/md_preview.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

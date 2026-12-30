@@ -760,5 +760,64 @@ def runs_cmd(
         )
 
 
+@main.command("ui")
+@click.option(
+    "--host",
+    type=str,
+    default="127.0.0.1",
+    show_default=True,
+    help="Bind address (defaults to localhost only for confidential design documents).",
+)
+@click.option(
+    "--port",
+    type=int,
+    default=8765,
+    show_default=True,
+    help="Local TCP port for the workbench server.",
+)
+@click.option(
+    "--no-browser",
+    is_flag=True,
+    default=False,
+    help="Do not automatically open a web browser on startup.",
+)
+@click.option(
+    "--config",
+    "config_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Optional local YAML config file overriding config/default.yaml.",
+)
+def ui_cmd(
+    host: str,
+    port: int,
+    no_browser: bool,
+    config_path: Path | None,
+) -> None:
+    """Launch the local offline Web UI workbench (requires optional [ui] dependencies)."""
+    try:
+        import uvicorn
+
+        from excel_doc2md.ui import create_app
+    except ImportError as exc:
+        raise click.ClickException(
+            'Web UI dependencies are not installed. Install with: uv pip install -e ".[ui]" '
+            '(or pip install -e ".[ui]")'
+        ) from exc
+
+    app = create_app(config_path=config_path)
+    url = f"http://{host}:{port}"
+    click.echo(f"Starting excel-document2markdown Local Workbench at {url}")
+    click.echo("Press Ctrl+C to stop.")
+
+    if not no_browser:
+        import threading
+        import webbrowser
+
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+
+    uvicorn.run(app, host=host, port=port, log_level="info")
+
+
 if __name__ == "__main__":
     main()
