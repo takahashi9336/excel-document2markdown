@@ -74,9 +74,34 @@
     el.classList.remove("hidden");
   }
 
-  /** Ask before dropping unsaved Markdown edits. Returns false when the user keeps them. */
-  function confirmDiscardEdits() {
+  /** Ask before dropping unsaved work. Returns false when the user keeps it. */
+  function confirmDiscardEdits(includeStage1) {
+    if (includeStage1 && state.s1Pending.size > 0) {
+      if (!confirm("未保存のシート仕分けがあります。破棄して続けますか？")) return false;
+    }
     return !state.s3Dirty || confirm("未保存の Markdown 編集があります。破棄して続けますか？");
+  }
+
+  const CLASSIFICATION_LABELS = {
+    text_table: "文章・表が中心",
+    hybrid: "文章と図が混在",
+    diagram_heavy: "図が中心",
+    exclude: "対象外の候補",
+    empty: "空のシート",
+  };
+
+  function classificationLabel(value) {
+    return CLASSIFICATION_LABELS[value] || value;
+  }
+
+  /** Book names in the sheet trees are headings, not selectable items. */
+  function treeBookHeader(relativePath) {
+    return (
+      '<div class="tree-book-header"><span class="tree-book-kind">ブック（選択不可）</span>' +
+      '<span class="tree-book-name">' +
+      escapeHtml(relativePath) +
+      "</span></div>"
+    );
   }
 
   function isActiveRun(job) {
@@ -256,7 +281,7 @@
   }
 
   async function selectRun(project, runId) {
-    if (!confirmDiscardEdits()) return false;
+    if (!confirmDiscardEdits(true)) return false;
     state.activeRun = { project, run_id: runId };
     state.s1Pending.clear();
     state.s2Selected = null;
@@ -512,7 +537,9 @@
       totalSheets +
       "</strong>" +
       (isDirty
-        ? ' &nbsp;<span class="badge badge-info">未保存の変更 ' + state.s1Pending.size + "件</span>"
+        ? ' &nbsp;<span class="badge badge-info">未保存の変更 ' +
+          state.s1Pending.size +
+          "件（Stage 2 実行時に自動保存）</span>"
         : "") +
       "</div>" +
       '<div class="action-buttons">' +
@@ -521,7 +548,7 @@
         : "") +
       '<button id="btn-s1-save" class="btn btn-primary btn-xs"' +
       (isDirty ? "" : " disabled") +
-      ">仕分けを保存 (inventory.json)</button>" +
+      ">仕分けを今すぐ保存</button>" +
       '<button id="btn-s1-goto-s2" class="btn btn-secondary btn-xs">Stage 2 へ進む →</button>' +
       "</div></div>";
 
@@ -572,9 +599,9 @@
         escapeHtml(wb.book_id) +
         '">全解除</button>' +
         "</div></div>" +
-        '<table class="data-table"><thead><tr>' +
-        '<th style="width:42px;">対象</th><th style="width:36px;">#</th><th>シート名</th>' +
-        "<th>分類</th><th>規模</th><th>図形/画/コメ</th><th>書式シグナル</th><th style=\"width:110px;\">一括操作</th>" +
+        '<table class="data-table sheet-table"><thead><tr>' +
+        '<th style="width:52px;">対象</th><th>シート</th>' +
+        "<th>内容の種類</th><th>大きさ</th><th>図形・画像・コメント</th><th>書式の手がかり</th>" +
         "</tr></thead><tbody>";
 
       wb.sheets.forEach((s) => {
@@ -582,13 +609,14 @@
         const m = s.metrics;
         const sp = s.style_profile || {};
         const styleParts = [];
-        if (sp.strikethrough_cells) styleParts.push("取消:" + sp.strikethrough_cells);
+        if (sp.strikethrough_cells)
+          styleParts.push("取り消し線 " + sp.strikethrough_cells + "件");
         if (sp.font_color_counts && sp.font_color_counts.red)
-          styleParts.push("赤:" + sp.font_color_counts.red);
+          styleParts.push("赤字 " + sp.font_color_counts.red + "件");
         if (sp.fill_color_counts && sp.fill_color_counts.highlight)
-          styleParts.push("黄:" + sp.fill_color_counts.highlight);
+          styleParts.push("黄色ハイライト " + sp.fill_color_counts.highlight + "件");
         if (sp.fill_color_counts && sp.fill_color_counts.muted)
-          styleParts.push("灰:" + sp.fill_color_counts.muted);
+          styleParts.push("グレーアウト " + sp.fill_color_counts.muted + "件");
         const visTag =
           s.visibility !== "visible"
             ? ' <span class="badge badge-exclude">' + escapeHtml(s.visibility) + "</span>"
@@ -605,41 +633,35 @@
           '"' +
           (sel ? " checked" : "") +
           "></td>" +
-          "<td>" +
-          s.sheet_index +
-          "</td>" +
-          "<td><strong>" +
+          '<td><div class="sheet-name"><strong>' +
           escapeHtml(s.sheet_name) +
           "</strong>" +
           visTag +
-          "</td>" +
+          '</div><div class="sheet-sub">' +
+          s.sheet_index +
+          '番目のシート</div></td>' +
           '<td><span class="badge badge-' +
           escapeHtml(s.classification) +
           '">' +
-          escapeHtml(s.classification) +
+          escapeHtml(classificationLabel(s.classification)) +
           "</span></td>" +
           "<td>" +
           m.used_rows +
-          "×" +
+          "行 × " +
           m.used_cols +
-          " (結合 " +
+          '列<br><span class="muted">結合セル ' +
           Math.round((m.merged_cell_ratio || 0) * 100) +
-          "%)</td>" +
-          "<td>" +
+          "%</span></td>" +
+          "<td>図形 " +
           m.shapes +
-          " / " +
+          "・画像 " +
           m.images +
-          " / " +
+          "・コメント " +
           m.comments +
           "</td>" +
           "<td>" +
-          (styleParts.length ? escapeHtml(styleParts.join(", ")) : '<span class="muted">-</span>') +
+          (styleParts.length ? escapeHtml(styleParts.join("、")) : '<span class="muted">なし</span>') +
           "</td>" +
-          '<td><button class="btn btn-secondary btn-xs btn-exclude-right" data-book-id="' +
-          escapeHtml(wb.book_id) +
-          '" data-sheet-index="' +
-          s.sheet_index +
-          '" title="このシートおよび右側の全シートを対象外にする（OLD⇒仕切りシート対策）">右を除外 →</button></td>' +
           "</tr>";
       });
 
@@ -653,21 +675,6 @@
       cb.addEventListener("change", () => {
         const key = cb.dataset.bookId + "::" + cb.dataset.sheetIndex;
         state.s1Pending.set(key, cb.checked);
-        renderStage1();
-      });
-    });
-
-    container.querySelectorAll(".btn-exclude-right").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const bookId = btn.dataset.bookId;
-        const fromIdx = Number(btn.dataset.sheetIndex);
-        const wb = inv.workbooks.find((w) => w.book_id === bookId);
-        if (!wb) return;
-        wb.sheets.forEach((s) => {
-          if (s.sheet_index >= fromIdx) {
-            state.s1Pending.set(bookId + "::" + s.sheet_index, false);
-          }
-        });
         renderStage1();
       });
     });
@@ -780,9 +787,10 @@
       }
     }
 
-    let treeHtml = '<div class="tree-pane">';
+    let treeHtml =
+      '<div class="tree-pane"><div class="tree-hint">ブック名の下にあるシートを選んでください</div>';
     books.forEach((b) => {
-      treeHtml += '<div class="tree-book-header">' + escapeHtml(b.relative_path) + "</div>";
+      treeHtml += treeBookHeader(b.relative_path);
       b.sheets.forEach((s) => {
         const isActive =
           state.s2Selected &&
@@ -942,8 +950,8 @@
     if (mdBooks.length === 0 && promptBooks.length === 0) {
       container.innerHTML =
         '<div class="empty-state"><h3>Stage 3: LLM Markdown再構成 &amp; エディタ</h3>' +
-        "<p>上のツールバーでモード（<code>export_only</code> / <code>bedrock_claude</code> / <code>openai_compatible</code>）を選び、「Stage 3 実行」を押してください。</p>" +
-        "<p>特定のシートだけ試したい場合は、ブック絞り込み・シート絞り込みに入力して実行できます。</p></div>";
+        "<p>上の「生成方法」を選び、「Stage 3 実行」を押してください。まずは「プロンプトだけ出す」で、外部へ送らずに内容を確認できます。</p>" +
+        "<p>特定のシートだけ試したい場合は、「詳細設定」でブック名・シート名を絞って実行できます。</p></div>";
       return;
     }
 
@@ -969,11 +977,12 @@
       }
     }
 
-    let treeHtml = '<div class="tree-pane">';
+    let treeHtml =
+      '<div class="tree-pane"><div class="tree-hint">ブック名の下にあるシートを選んでください</div>';
     if (mdBooks.length > 0) {
       treeHtml += '<div class="sidebar-heading" style="padding:4px 6px;"><h2>生成 Markdown</h2></div>';
       mdBooks.forEach((b) => {
-        treeHtml += '<div class="tree-book-header">' + escapeHtml(b.relative_path) + "</div>";
+        treeHtml += treeBookHeader(b.relative_path);
         if (b.has_index) {
           const activeIdx =
             state.s3Selected &&
@@ -1012,7 +1021,7 @@
       treeHtml +=
         '<div class="sidebar-heading" style="padding:12px 6px 4px;"><h2>プロンプトダンプ</h2></div>';
       promptBooks.forEach((b) => {
-        treeHtml += '<div class="tree-book-header">' + escapeHtml(b.relative_path) + "</div>";
+        treeHtml += treeBookHeader(b.relative_path);
         b.sheets.forEach((s) => {
           if (!s.exists) return;
           const active =
@@ -1647,7 +1656,7 @@
     $("btn-run-stage4").addEventListener("click", runStage4Click);
 
     window.addEventListener("beforeunload", (ev) => {
-      if (state.s3Dirty) ev.preventDefault();
+      if (state.s3Dirty || state.s1Pending.size > 0) ev.preventDefault();
     });
 
     loadOverview(false);

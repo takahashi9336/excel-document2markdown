@@ -48,8 +48,8 @@ html, body {
   background: var(--bg-canvas);
   color: var(--ink-primary);
   font-family: var(--font-sans);
-  font-size: 13.5px;
-  line-height: 1.55;
+  font-size: 14px;
+  line-height: 1.6;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -166,7 +166,7 @@ code {
 /* ==================== Sidebar ==================== */
 
 .sidebar {
-  width: 280px;
+  width: 248px;
   flex-shrink: 0;
   background: var(--bg-surface);
   border-right: 1px solid var(--border);
@@ -553,7 +553,7 @@ code {
 }
 
 .step-title {
-  font-size: 12.5px;
+  font-size: 13.5px;
   font-weight: 700;
   color: var(--ink-primary);
   white-space: nowrap;
@@ -562,7 +562,7 @@ code {
 }
 
 .step-sub {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--ink-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -715,11 +715,11 @@ code {
 .data-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .data-table th, .data-table td {
-  padding: 7px 10px;
+  padding: 9px 11px;
   border-bottom: 1px solid var(--border);
   text-align: left;
   vertical-align: middle;
@@ -776,7 +776,7 @@ code {
 /* ==================== Split Pane (Stage 2 & Stage 3) ==================== */
 
 .tree-pane {
-  width: 260px;
+  width: 228px;
   flex-shrink: 0;
   background: var(--bg-surface);
   border-right: 1px solid var(--border);
@@ -784,12 +784,37 @@ code {
   padding: 10px;
 }
 
-.tree-book-header {
+.tree-hint {
+  color: var(--ink-muted);
   font-size: 11.5px;
-  font-weight: 700;
-  color: var(--ink-secondary);
-  padding: 8px 6px 4px;
+  padding: 2px 6px 8px;
+}
+
+/* Book names are headings: a filled band, clearly not a button */
+.tree-book-header {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 7px 9px;
+  margin: 10px 0 4px;
+  cursor: default;
   word-break: break-all;
+}
+
+.tree-book-kind {
+  display: block;
+  color: var(--ink-muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.tree-book-name {
+  display: block;
+  margin-top: 1px;
+  color: var(--ink-primary);
+  font-size: 12.5px;
+  font-weight: 700;
 }
 
 .tree-item {
@@ -797,11 +822,12 @@ code {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  width: 100%;
+  width: calc(100% - 14px);
   padding: 6px 8px;
-  margin-bottom: 2px;
+  margin: 0 0 2px 14px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-left: 2px solid var(--border-strong);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   background: transparent;
   color: var(--ink-primary);
   font-size: 12.5px;
@@ -816,6 +842,7 @@ code {
 .tree-item.active {
   background: var(--accent-soft);
   border-color: rgba(29, 78, 216, 0.25);
+  border-left-color: var(--accent);
   font-weight: 600;
 }
 
@@ -1169,6 +1196,69 @@ code {
 .kpi-value.pass { color: var(--pass-fg); }
 .kpi-value.warn { color: var(--warn-fg); }
 .kpi-value.fail { color: var(--fail-fg); }
+
+/* Secondary options stay out of the way until needed */
+.action-hint {
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+}
+
+.advanced-settings {
+  position: relative;
+}
+
+.advanced-settings > summary {
+  cursor: pointer;
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  list-style-position: inside;
+}
+
+.advanced-settings > summary:hover {
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.advanced-settings-body {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 280px;
+  padding: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+}
+
+.advanced-settings-body .input-compact {
+  width: 100%;
+}
+
+/* Stage 1 sheet rows: name first, bulk action as a quiet link */
+.sheet-name {
+  font-size: 13.5px;
+}
+
+.sheet-sub {
+  margin-top: 2px;
+  color: var(--ink-muted);
+  font-size: 11.5px;
+}
+
+.sheet-table input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  cursor: pointer;
+}
 
 @media (max-width: 980px) {
   .sidebar { width: 230px; }
