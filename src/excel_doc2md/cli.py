@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import cast
 
 import click
 
 from excel_doc2md import __version__
 from excel_doc2md.config import load_config
+from excel_doc2md.models import LLMMode
 from excel_doc2md.stage1_inventory import run_stage1
 from excel_doc2md.stage2_preprocess import run_stage2
+from excel_doc2md.stage3_reconstruct import run_stage3
 from excel_doc2md.utils.workspace import (
     create_run_dir,
     infer_project_name,
@@ -255,6 +258,103 @@ def stage2_cmd(
     )
     click.echo(f"  - Run Dir: {resolved_output}")
     click.echo(f"  - Output:  {resolved_output / 'stage2'}")
+
+
+@main.command("stage3")
+@click.option(
+    "--project",
+    "project_name",
+    type=str,
+    default=None,
+    help="Project name to resolve latest run under paths.output_dir/<project>/.",
+)
+@click.option(
+    "--run-id",
+    "run_id",
+    type=str,
+    default=None,
+    help="Specific run ID under --project (defaults to latest run).",
+)
+@click.option(
+    "--output",
+    "output_dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=None,
+    help="Explicit run output directory containing stage2/ outputs.",
+)
+@click.option(
+    "--mode",
+    "mode_override",
+    type=click.Choice(["export_only", "bedrock_claude", "openai_compatible"]),
+    default=None,
+    help="Override stage3.mode (defaults to config setting: export_only).",
+)
+@click.option(
+    "--book",
+    "book_filter",
+    type=str,
+    default=None,
+    help="Optional substring filter to reconstruct only matching workbook(s).",
+)
+@click.option(
+    "--sheet",
+    "sheet_filter",
+    type=str,
+    default=None,
+    help="Optional substring filter to reconstruct only matching sheet(s).",
+)
+@click.option(
+    "--config",
+    "config_path",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Optional local YAML config file overriding config/default.yaml.",
+)
+def stage3_cmd(
+    project_name: str | None,
+    run_id: str | None,
+    output_dir: Path | None,
+    mode_override: str | None,
+    book_filter: str | None,
+    sheet_filter: str | None,
+    config_path: Path | None,
+) -> None:
+    """Run Stage 3: reconstruct Markdown via export_only, AWS Bedrock Claude, or local LLM."""
+    cfg = load_config(config_path=config_path)
+    output_root = Path(cfg.paths.output_dir)
+
+    try:
+        resolved_output = resolve_existing_run_dir(
+            output_root,
+            project_name=project_name or ("default" if output_dir is None else None),
+            run_id=run_id,
+            explicit_output=output_dir,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+    typed_mode = cast(LLMMode | None, mode_override)
+    run_log, log_path = run_stage3(
+        resolved_output,
+        cfg,
+        mode_override=typed_mode,
+        book_filter=book_filter,
+        sheet_filter=sheet_filter,
+    )
+    success = sum(1 for e in run_log.entries if e.status == "success")
+    exported = sum(1 for e in run_log.entries if e.status == "exported")
+    failed = sum(1 for e in run_log.entries if e.status == "failed")
+
+    click.echo(
+        f"Stage 3 completed (mode={run_log.mode}): "
+        f"{len(run_log.entries)} sheets (success={success}, exported={exported}, failed={failed})"
+    )
+    click.echo(f"  - Run Dir: {resolved_output}")
+    click.echo(f"  - Log:     {log_path}")
+    if run_log.mode == "export_only":
+        click.echo(f"  - Prompts: {resolved_output / 'stage3' / 'prompts_dump'}")
+    else:
+        click.echo(f"  - Output:  {resolved_output / 'stage3' / 'markdown'}")
 
 
 @main.command("runs")
