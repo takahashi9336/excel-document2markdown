@@ -122,15 +122,19 @@ def test_stage3_export_only_default_mode(dummy_suite, tmp_path: Path) -> None:
     assert all(e.status == "exported" for e in run_log.entries)
     assert LLMRunLog.model_validate_json(log_path.read_text(encoding="utf-8")) == run_log
 
-    # Expanded prompt dumps + INDEX.md created, NO markdown/*.md created
+    # Expanded prompt dumps + INDEX.md + copied image assets created, NO markdown/*.md created
     prompts_dir = run_dir / "stage3" / "prompts_dump"
     assert (prompts_dir / "01_sample_system_spec" / "INDEX.md").is_file()
+    assert (
+        prompts_dir / "01_sample_system_spec" / "assets" / "03_画面詳細仕様_受注登録_img01.png"
+    ).is_file()
     sample_prompt = (
         prompts_dir / "01_sample_system_spec" / "03_画面詳細仕様_受注登録.prompt.md"
     ).read_text(encoding="utf-8")
     assert "# System Prompt" in sample_prompt
     assert "# User Prompt" in sample_prompt
     assert "SCR_ORD_010" in sample_prompt
+    assert "assets/03_画面詳細仕様_受注登録_img01.png" in sample_prompt
     assert not (run_dir / "stage3" / "markdown").exists()
 
     manifest = load_run_manifest(run_dir)
@@ -179,15 +183,17 @@ def test_stage3_mock_provider_reconstruction_retry_and_error_isolation(
     assert by_sheet["バッチ処理仕様"].status == "failed"
     assert by_sheet["バッチ処理仕様"].error is not None
 
-    # Verify 1 sheet = 1 Markdown and outer code fences stripped
+    # Verify 1 sheet = 1 Markdown, outer code fences stripped, and image assets copied
     md_book_dir = run_dir / "stage3" / "markdown" / "01_sample_system_spec"
+    assert (md_book_dir / "assets" / "03_画面詳細仕様_受注登録_img01.png").is_file()
     hybrid_md = (md_book_dir / "03_画面詳細仕様_受注登録.md").read_text(encoding="utf-8")
     assert not hybrid_md.startswith("```")
     assert hybrid_md.count("generated_by: mock") == 1
 
-    # Verify INDEX.md links and diagram_heavy advisory note
+    # Verify INDEX.md links, image count note, and diagram_heavy advisory note
     index_md = (md_book_dir / "INDEX.md").read_text(encoding="utf-8")
     assert "[画面詳細仕様_受注登録](./03_画面詳細仕様_受注登録.md)" in index_md
+    assert "埋め込み画像 1枚 (./assets/)" in index_md
     assert "図形主体シート" in index_md
 
 

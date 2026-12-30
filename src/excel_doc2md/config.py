@@ -56,6 +56,7 @@ class Stage2Config(BaseModel):
     max_consecutive_empty_rows: int = Field(default=1, ge=0)
     compress_grid_padding: bool = True
     extract_shapes: bool = True
+    extract_images: bool = True
     extract_comments: bool = True
     fallback_to_formula_string: bool = True
     semantic_styles: SemanticStylesConfig = Field(default_factory=SemanticStylesConfig)

@@ -14,14 +14,26 @@ from excel_doc2md.utils.ooxml import extract_workbook_drawings
 
 
 def test_ooxml_drawing_extraction_details(dummy_suite) -> None:
-    drawings = extract_workbook_drawings(dummy_suite.main_xlsx, exclude_strikethrough=True)
+    drawings = extract_workbook_drawings(
+        dummy_suite.main_xlsx,
+        exclude_strikethrough=True,
+        extract_image_bytes=True,
+    )
 
     hybrid = drawings["画面詳細仕様_受注登録"]
     assert hybrid.counts.shapes == 3
     assert hybrid.counts.textboxes == 1
     assert hybrid.counts.group_shapes == 1
     assert hybrid.counts.connectors == 1
-    assert hybrid.counts.total_visual_objects == 4
+    assert hybrid.counts.images == 1
+    assert hybrid.counts.total_visual_objects == 5
+
+    # Verify embedded image binary resolved via drawing1.xml.rels -> xl/media/image1.png
+    pics = [s for s in hybrid.shapes if s.kind == "picture"]
+    assert len(pics) == 1
+    assert pics[0].name == "画面イメージ_受注登録"
+    assert pics[0].image_media_path == "xl/media/image1.png"
+    assert pics[0].image_bytes is not None and pics[0].image_bytes.startswith(b"\x89PNG")
 
     # Verify in-shape strikethrough was cleanly separated from active text
     grouped_shapes = [s for s in hybrid.shapes if s.group_path == ["承認フローグループ"]]
@@ -72,6 +84,7 @@ def test_stage1_scan_dummy_suite_classifications_and_metrics(dummy_suite) -> Non
     assert hybrid.metrics.textboxes == 1
     assert hybrid.metrics.group_shapes == 1
     assert hybrid.metrics.connectors == 1
+    assert hybrid.metrics.images == 1
     assert hybrid.metrics.comments == 1
     assert hybrid.metrics.formulas == 2
 

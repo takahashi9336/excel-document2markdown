@@ -52,6 +52,8 @@ def render_book_index_markdown(
         notes: list[str] = []
         if sheet.classification == "diagram_heavy":
             notes.append("図形主体シート（元シートの矢印・レイアウトも確認推奨）")
+        if sheet.image_assets:
+            notes.append(f"埋め込み画像 {len(sheet.image_assets)}枚 (./assets/)")
         if sheet.warning_count > 0:
             notes.append(f"Stage2警告 {sheet.warning_count}件")
         if entry and entry.error:

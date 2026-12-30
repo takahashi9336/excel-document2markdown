@@ -124,6 +124,20 @@ class ExcludedStrikethrough(BaseModel):
     text: str
 
 
+class ImageAsset(BaseModel):
+    """Embedded worksheet image extracted in Stage 2 with anchor and relative asset path."""
+
+    image_id: str
+    name: str
+    description: str = ""
+    anchor: str = "unknown"
+    from_row: int | None = None
+    to_row: int | None = None
+    relative_path: str  # Relative to sheets/ or markdown book dir, e.g. "assets/03_sheet_img01.png"
+    media_source: str = ""
+    content_ext: str = ""
+
+
 class SheetSourceDocument(BaseModel):
     """Per-sheet Stage 2 provenance document (sheets/01_<sheet>.source.json)."""
 
@@ -137,6 +151,7 @@ class SheetSourceDocument(BaseModel):
     compressed_rows: int = 0
     compressed_cols: int = 0
     entries: list[SourceEntry] = Field(default_factory=list)
+    images: list[ImageAsset] = Field(default_factory=list)
     excluded_strikethroughs: list[ExcludedStrikethrough] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 
@@ -150,6 +165,7 @@ class SheetPreprocessSummary(BaseModel):
     classification: SheetClassification
     html_path: str
     source_json_path: str
+    image_assets: list[str] = Field(default_factory=list)  # Paths relative to stage2_dir
     warning_count: int = 0
 
 

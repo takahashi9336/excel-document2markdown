@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -71,6 +72,22 @@ def _discover_book_metas(stage2_dir: Path) -> list[BookMeta]:
     return [BookMeta.model_validate_json(read_text_utf8(mf)) for mf in meta_files]
 
 
+def _copy_sheet_image_assets(
+    stage2_dir: Path,
+    image_asset_rel_paths: list[str],
+    dest_book_dir: Path,
+) -> None:
+    """Copy extracted Stage 2 image files into <dest_book_dir>/assets/ for working MD links."""
+    if not image_asset_rel_paths:
+        return
+    dest_assets = dest_book_dir / "assets"
+    dest_assets.mkdir(parents=True, exist_ok=True)
+    for rel_asset in image_asset_rel_paths:
+        src = stage2_dir / rel_asset
+        if src.is_file():
+            shutil.copy2(src, dest_assets / src.name)
+
+
 def run_stage3(
     output_dir: Path,
     config: PipelineConfig,
@@ -128,6 +145,7 @@ def run_stage3(
             # Mode 1: export_only (safe default, zero external/local API calls)
             if effective_mode == "export_only":
                 dump_book_dir = prompts_dump_dir / meta.book_slug
+                _copy_sheet_image_assets(stage2_dir, sheet.image_assets, dump_book_dir)
                 written_paths: list[Path] = []
                 for chunk in chunks:
                     user_prompt = render_user_prompt(
@@ -165,6 +183,9 @@ def run_stage3(
 
             # Mode 2/3: LLM reconstruction via Bedrock Claude, OpenAI-compatible, or injected mock
             assert active_provider is not None
+            _copy_sheet_image_assets(
+                stage2_dir, sheet.image_assets, markdown_dir / meta.book_slug
+            )
             t0 = time.monotonic()
             total_in_tokens = 0
             total_out_tokens = 0

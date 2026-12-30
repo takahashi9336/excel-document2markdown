@@ -107,6 +107,22 @@ def test_stage2_preprocess_hybrid_sheet_full_fidelity(dummy_suite, tmp_path: Pat
     assert '<aside class="shapes"' in html_text
     assert 'data-group="承認フローグループ"' in html_text
 
+    # Embedded image extracted to sheets/assets/ and placed inline between row 5 and row 10!
+    assert len(source_doc.images) == 1
+    img_meta = source_doc.images[0]
+    assert img_meta.name == "画面イメージ_受注登録"
+    assert img_meta.relative_path == "assets/03_画面詳細仕様_受注登録_img01.png"
+    assert len(hybrid_summary.image_assets) == 1
+    saved_img_path = stage2_dir / hybrid_summary.image_assets[0]
+    assert saved_img_path.is_file()
+    assert saved_img_path.read_bytes().startswith(b"\x89PNG")
+
+    # Inline <figure> appears AFTER 対象API (row 5) and BEFORE 1.1 入力項目一覧 (row 10)
+    pos_api = html_text.index("/api/v1/orders")
+    pos_img = html_text.index('src="assets/03_画面詳細仕様_受注登録_img01.png"')
+    pos_sec = html_text.index("1.1 入力項目一覧")
+    assert pos_api < pos_img < pos_sec
+
     # --- 2. Clean text_table sheet: テーブル定義_受注 (21 grid cols -> 4 logical cols!) ---
     table_summary = by_name["テーブル定義_受注"]
     table_src = SheetSourceDocument.model_validate_json(

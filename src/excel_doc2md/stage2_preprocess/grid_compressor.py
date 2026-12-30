@@ -30,6 +30,7 @@ class CompressedGrid:
     cells_by_origin: dict[tuple[int, int], LogicalCell] = field(default_factory=dict)
     covered_slots: set[tuple[int, int]] = field(default_factory=set)
     empty_row_indices: set[int] = field(default_factory=set)
+    row_excel_bounds: list[tuple[int, int]] = field(default_factory=list)
 
 
 def compress_grid(
@@ -109,10 +110,9 @@ def compress_grid(
     ]
 
     # --- Row compression ---
-    # 1. Drop rows emptied solely by strikethrough exclusion, and collapse consecutive
-    #    genuine empty rows to at most max_consecutive_empty_rows
+    # Track original Excel (min_row, max_row) alongside each surviving row
     strike_rows = excluded_only_rows or set()
-    row_filtered: list[list[tuple[int, int] | None]] = []
+    row_filtered: list[tuple[list[tuple[int, int] | None], int, int]] = []
     empty_run = 0
     for ri, row_owners in enumerate(col_compressed):
         excel_row = min_r + ri
@@ -122,21 +122,24 @@ def compress_grid(
                 continue
             empty_run += 1
             if empty_run <= cfg.max_consecutive_empty_rows:
-                row_filtered.append(row_owners)
+                row_filtered.append((row_owners, excel_row, excel_row))
+            elif row_filtered and all(o is None for o in row_filtered[-1][0]):
+                prev_owners, prev_min, _ = row_filtered[-1]
+                row_filtered[-1] = (prev_owners, prev_min, excel_row)
         else:
             empty_run = 0
-            row_filtered.append(row_owners)
+            row_filtered.append((row_owners, excel_row, excel_row))
 
     # Strip leading/trailing empty separator rows
-    while row_filtered and all(o is None for o in row_filtered[0]):
+    while row_filtered and all(o is None for o in row_filtered[0][0]):
         row_filtered.pop(0)
-    while row_filtered and all(o is None for o in row_filtered[-1]):
+    while row_filtered and all(o is None for o in row_filtered[-1][0]):
         row_filtered.pop()
 
     # 2. Collapse adjacent non-empty rows with identical owner signatures across all columns
-    final_grid: list[list[tuple[int, int] | None]] = []
+    final_rows: list[tuple[list[tuple[int, int] | None], int, int]] = []
     prev_row_sig: tuple[tuple[int, int] | None, ...] | None = None
-    for row_owners in row_filtered:
+    for row_owners, r_start, r_end in row_filtered:
         is_empty = all(o is None for o in row_owners)
         row_sig = tuple(row_owners)
         if (
@@ -145,10 +148,14 @@ def compress_grid(
             and prev_row_sig is not None
             and row_sig == prev_row_sig
         ):
+            prev_owners, prev_start, _ = final_rows[-1]
+            final_rows[-1] = (prev_owners, prev_start, r_end)
             continue
-        final_grid.append(row_owners)
+        final_rows.append((row_owners, r_start, r_end))
         prev_row_sig = None if is_empty else row_sig
 
+    final_grid = [item[0] for item in final_rows]
+    row_excel_bounds = [(item[1], item[2]) for item in final_rows]
     comp_rows = len(final_grid)
     comp_cols = len(kept_col_indices)
 
@@ -201,4 +208,5 @@ def compress_grid(
         cells_by_origin=cells_by_origin,
         covered_slots=covered_slots,
         empty_row_indices=empty_row_indices,
+        row_excel_bounds=row_excel_bounds,
     )

@@ -374,10 +374,30 @@ def _build_hidden_sheets(wb: Workbook) -> None:
 
 
 def _drawing_xml_hybrid() -> bytes:
-    """Return valid DrawingML XML for 画面詳細仕様_受注登録 (callout + group + connector)."""
+    """Return DrawingML XML for 画面詳細仕様_受注登録 (picture + callout + group + connector)."""
     xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"
-          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+          xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+          xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <!-- Embedded screen mockup image placed in blank band between row 5 and row 10 -->
+  <xdr:twoCellAnchor>
+    <xdr:from><xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+    <xdr:to><xdr:col>15</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>8</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
+    <xdr:pic>
+      <xdr:nvPicPr>
+        <xdr:cNvPr id="701" name="画面イメージ_受注登録"
+                   descr="受注登録画面レイアウト（ダミーPNG）"/>
+        <xdr:cNvPicPr/>
+      </xdr:nvPicPr>
+      <xdr:blipFill>
+        <a:blip r:embed="rId1"/>
+        <a:stretch><a:fillRect/></a:stretch>
+      </xdr:blipFill>
+      <xdr:spPr/>
+    </xdr:pic>
+    <xdr:clientData/>
+  </xdr:twoCellAnchor>
+
   <!-- Standalone callout/textbox shape -->
   <xdr:twoCellAnchor>
     <xdr:from><xdr:col>16</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>18</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
@@ -610,14 +630,23 @@ def _attach_drawing_to_sheet(
         )
 
 
+_DUMMY_PNG_BYTES = (
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+    b"\x08\x04\x00\x00\x00\xb5\x1c\x0c\x02\x00\x00\x00\x0bIDATx\xdac\xfc"
+    b"\xff\x1f\x00\x03\x03\x02\x00\xeeW\xd9\x99\x00\x00\x00\x00IEND\xaeB`\x82"
+)
+_IMAGE_REL_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
+
+
 def _patch_ooxml_zip(
     xlsx_path: Path,
     *,
     drawings: dict[str, tuple[str, bytes]] | None = None,
+    drawing_media: dict[str, list[tuple[str, str, bytes]]] | None = None,
     cached_formulas: dict[str, list[tuple[str, str]]] | None = None,
     as_xlsm: bool = False,
 ) -> None:
-    """Post-process an openpyxl-saved workbook ZIP to add drawings, cached values, or xlsm CT."""
+    """Post-process an openpyxl-saved workbook ZIP to add drawings, media, or xlsm CT."""
     with zipfile.ZipFile(xlsx_path, "r") as zin:
         entries = {name: zin.read(name) for name in zin.namelist()}
 
@@ -633,6 +662,32 @@ def _patch_ooxml_zip(
         for sheet_path, (drawing_path, drawing_xml) in drawings.items():
             if sheet_path in entries:
                 _attach_drawing_to_sheet(entries, sheet_path, drawing_path, drawing_xml)
+
+    if drawing_media:
+        ct_root = etree.fromstring(entries["[Content_Types].xml"])
+        has_png_default = any(
+            el.get("Extension") == "png" for el in ct_root if el.tag.endswith("Default")
+        )
+        for drawing_path, media_items in drawing_media.items():
+            d_dir, d_file = drawing_path.rsplit("/", 1)
+            d_rels_path = f"{d_dir}/_rels/{d_file}.rels"
+            rels_root = etree.Element(f"{{{_PKG_REL_NS}}}Relationships")
+            for rid, media_filename, raw_bytes in media_items:
+                entries[f"xl/media/{media_filename}"] = raw_bytes
+                rel_el = etree.SubElement(rels_root, f"{{{_PKG_REL_NS}}}Relationship")
+                rel_el.set("Id", rid)
+                rel_el.set("Type", _IMAGE_REL_TYPE)
+                rel_el.set("Target", f"../media/{media_filename}")
+            entries[d_rels_path] = etree.tostring(
+                rels_root, xml_declaration=True, encoding="UTF-8", standalone=True
+            )
+        if not has_png_default:
+            default_el = etree.SubElement(ct_root, f"{{{_CT_NS}}}Default")
+            default_el.set("Extension", "png")
+            default_el.set("ContentType", "image/png")
+            entries["[Content_Types].xml"] = etree.tostring(
+                ct_root, xml_declaration=True, encoding="UTF-8", standalone=True
+            )
 
     if as_xlsm and "[Content_Types].xml" in entries:
         ct_root = etree.fromstring(entries["[Content_Types].xml"])
@@ -672,6 +727,9 @@ def _create_main_workbook(path: Path) -> None:
         drawings={
             "xl/worksheets/sheet3.xml": ("xl/drawings/drawing1.xml", _drawing_xml_hybrid()),
             "xl/worksheets/sheet5.xml": ("xl/drawings/drawing2.xml", _drawing_xml_diagram_heavy()),
+        },
+        drawing_media={
+            "xl/drawings/drawing1.xml": [("rId1", "image1.png", _DUMMY_PNG_BYTES)],
         },
         cached_formulas={
             "xl/worksheets/sheet3.xml": [("M17", "1500")],

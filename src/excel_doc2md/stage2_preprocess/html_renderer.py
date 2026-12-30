@@ -1,11 +1,11 @@
-"""Stage 2 lightweight semantic HTML renderer."""
+"""Stage 2 lightweight semantic HTML renderer with position-aware embedded image figures."""
 
 from __future__ import annotations
 
 import html
 
 from excel_doc2md.config import Stage2Config
-from excel_doc2md.models import SheetClassification
+from excel_doc2md.models import ImageAsset, SheetClassification
 from excel_doc2md.stage2_preprocess.cell_extractor import ExtractedComment
 from excel_doc2md.stage2_preprocess.grid_compressor import CompressedGrid, LogicalCell
 from excel_doc2md.utils.ooxml import ExtractedShape
@@ -66,6 +66,80 @@ def _render_cell_element(
     return f"      <{tag}{''.join(attrs)}>{content}</{tag}>"
 
 
+def _render_figure_html(img: ImageAsset) -> str:
+    alt_parts = [img.name or img.image_id]
+    if img.anchor and img.anchor != "unknown":
+        alt_parts.append(f"({img.anchor})")
+    alt_text = " ".join(alt_parts)
+
+    fig_attrs = [
+        _attr("data-image-id", img.image_id),
+        _attr("data-name", img.name or img.image_id),
+        _attr("data-anchor", img.anchor),
+        _attr("data-src", img.relative_path),
+    ]
+    inner = f'<img{_attr("src", img.relative_path)}{_attr("alt", alt_text)}>'
+    if img.description and img.description.strip() and img.description.strip() != img.name:
+        inner += f"<figcaption>{html.escape(img.description.strip(), quote=False)}</figcaption>"
+    return f'<figure class="image"{"".join(fig_attrs)}>{inner}</figure>'
+
+
+def _assign_image_positions(
+    images: list[ImageAsset],
+    grid: CompressedGrid,
+) -> tuple[list[ImageAsset], dict[int, list[ImageAsset]], list[ImageAsset]]:
+    """Map each image to before-table, inline after a safe table row, or after-table."""
+    before_table: list[ImageAsset] = []
+    after_row: dict[int, list[ImageAsset]] = {}
+    after_table: list[ImageAsset] = []
+
+    if not images:
+        return before_table, after_row, after_table
+
+    if grid.compressed_rows == 0 or not grid.row_excel_bounds:
+        return before_table, after_row, list(images)
+
+    first_excel_row = grid.row_excel_bounds[0][0]
+    last_excel_row = grid.row_excel_bounds[-1][1]
+
+    # Row r_idx is safe to insert after iff no LogicalCell spans vertically across r_idx -> r_idx+1
+    safe_after_rows = {
+        r_idx
+        for r_idx in range(grid.compressed_rows - 1)
+        if not any(
+            lc.row_idx <= r_idx < lc.row_idx + lc.rowspan - 1
+            for lc in grid.cells_by_origin.values()
+        )
+    }
+
+    for img in images:
+        if img.from_row is None or img.from_row > last_excel_row:
+            after_table.append(img)
+            continue
+        if img.from_row < first_excel_row:
+            before_table.append(img)
+            continue
+
+        # Find the last compressed row starting at or before img.from_row
+        target_row = 0
+        for r_idx, (r_min, _r_max) in enumerate(grid.row_excel_bounds):
+            if r_min <= img.from_row:
+                target_row = r_idx
+            else:
+                break
+
+        # Advance to nearest safe non-rowspan-breaking boundary if needed
+        while target_row < grid.compressed_rows - 1 and target_row not in safe_after_rows:
+            target_row += 1
+
+        if target_row >= grid.compressed_rows - 1:
+            after_table.append(img)
+        else:
+            after_row.setdefault(target_row, []).append(img)
+
+    return before_table, after_row, after_table
+
+
 def render_sheet_html(
     *,
     book_name: str,
@@ -75,8 +149,12 @@ def render_sheet_html(
     shapes: list[ExtractedShape],
     comments: list[ExtractedComment],
     cfg: Stage2Config,
+    images: list[ImageAsset] | None = None,
 ) -> str:
-    """Render compressed table, DrawingML shapes, and comments as compact semantic HTML."""
+    """Render compressed table, inline/trailing embedded images, shapes, and comments as HTML."""
+    active_images = images or []
+    before_imgs, inline_imgs_after_row, after_imgs = _assign_image_positions(active_images, grid)
+
     lines: list[str] = [
         f"<section{_attr('data-book', book_name)}"
         f"{_attr('data-sheet', sheet_name)}"
@@ -91,6 +169,9 @@ def render_sheet_html(
             "矢印・レイアウト詳細は元シートも併せて確認してください。</p>"
         )
 
+    for img in before_imgs:
+        lines.append(f"  {_render_figure_html(img)}")
+
     if grid.compressed_rows > 0 and grid.compressed_cols > 0:
         summary = (
             f"rows={grid.compressed_rows},cols={grid.compressed_cols},"
@@ -98,44 +179,52 @@ def render_sheet_html(
         )
         lines.append(f"  <table{_attr('data-grid-summary', summary)}>")
 
+        colspan_all = (
+            _attr("colspan", str(grid.compressed_cols)) if grid.compressed_cols > 1 else ""
+        )
+
         for r_idx in range(grid.compressed_rows):
             if r_idx in grid.empty_row_indices:
-                colspan_attr = (
-                    _attr("colspan", str(grid.compressed_cols))
-                    if grid.compressed_cols > 1
-                    else ""
+                lines.append(f'    <tr class="separator"><td{colspan_all}></td></tr>')
+            else:
+                # Determine if majority of cells starting on this row share muted background
+                row_origin_cells = [
+                    grid.cells_by_origin[(r_idx, c_idx)]
+                    for c_idx in range(grid.compressed_cols)
+                    if (r_idx, c_idx) in grid.cells_by_origin
+                ]
+                row_bg_hoisted: str | None = None
+                if cfg.semantic_styles.enabled and len(row_origin_cells) >= 2:
+                    muted_count = sum(1 for lc in row_origin_cells if lc.data.bg_label == "muted")
+                    if muted_count / len(row_origin_cells) >= 0.5:
+                        row_bg_hoisted = "muted"
+
+                tr_attr = _attr("data-bg", row_bg_hoisted) if row_bg_hoisted else ""
+                lines.append(f"    <tr{tr_attr}>")
+                for c_idx in range(grid.compressed_cols):
+                    pos = (r_idx, c_idx)
+                    if pos in grid.covered_slots:
+                        continue
+                    lcell = grid.cells_by_origin.get(pos)
+                    if lcell is None:
+                        lines.append("      <td></td>")
+                    else:
+                        lines.append(
+                            _render_cell_element(lcell, cfg, row_bg_hoisted=row_bg_hoisted)
+                        )
+                lines.append("    </tr>")
+
+            # Emit any embedded images anchored right after this table row
+            for img in inline_imgs_after_row.get(r_idx, []):
+                lines.append(
+                    f'    <tr class="embedded-image"><td{colspan_all}>'
+                    f"{_render_figure_html(img)}</td></tr>"
                 )
-                lines.append(f'    <tr class="separator"><td{colspan_attr}></td></tr>')
-                continue
-
-            # Determine if majority of cells starting on this row share muted background
-            row_origin_cells = [
-                grid.cells_by_origin[(r_idx, c_idx)]
-                for c_idx in range(grid.compressed_cols)
-                if (r_idx, c_idx) in grid.cells_by_origin
-            ]
-            row_bg_hoisted: str | None = None
-            if cfg.semantic_styles.enabled and len(row_origin_cells) >= 2:
-                muted_count = sum(1 for lc in row_origin_cells if lc.data.bg_label == "muted")
-                if muted_count / len(row_origin_cells) >= 0.5:
-                    row_bg_hoisted = "muted"
-
-            tr_attr = _attr("data-bg", row_bg_hoisted) if row_bg_hoisted else ""
-            lines.append(f"    <tr{tr_attr}>")
-            for c_idx in range(grid.compressed_cols):
-                pos = (r_idx, c_idx)
-                if pos in grid.covered_slots:
-                    continue
-                lcell = grid.cells_by_origin.get(pos)
-                if lcell is None:
-                    lines.append("      <td></td>")
-                else:
-                    lines.append(
-                        _render_cell_element(lcell, cfg, row_bg_hoisted=row_bg_hoisted)
-                    )
-            lines.append("    </tr>")
 
         lines.append("  </table>")
+
+    for img in after_imgs:
+        lines.append(f"  {_render_figure_html(img)}")
 
     text_shapes = [s for s in shapes if s.active_text.strip()] if cfg.extract_shapes else []
     if text_shapes:

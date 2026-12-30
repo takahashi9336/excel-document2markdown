@@ -82,6 +82,8 @@ def chunk_sheet_html(html_str: str, char_limit: int) -> list[HtmlChunk]:
     sec_close = "</section>"
 
     preamble_parts: list[str] = []
+    leading_figures: list[lxml_html.HtmlElement] = []
+    trailing_figures: list[lxml_html.HtmlElement] = []
     tables: list[lxml_html.HtmlElement] = []
     asides: list[lxml_html.HtmlElement] = []
 
@@ -90,6 +92,11 @@ def chunk_sheet_html(html_str: str, char_limit: int) -> list[HtmlChunk]:
             preamble_parts.append("  " + _serialize_node(child))
         elif child.tag == "table":
             tables.append(child)
+        elif child.tag == "figure":
+            if not tables:
+                leading_figures.append(child)
+            else:
+                trailing_figures.append(child)
         elif child.tag == "aside":
             asides.append(child)
 
@@ -99,6 +106,9 @@ def chunk_sheet_html(html_str: str, char_limit: int) -> list[HtmlChunk]:
 
     # Collect row blocks from table(s)
     chunk_bodies: list[str] = []
+
+    if leading_figures:
+        chunk_bodies.append("\n".join("  " + _serialize_node(f) for f in leading_figures))
 
     for table in tables:
         tbl_attrs = "".join(f' {k}="{v}"' for k, v in table.attrib.items())
@@ -131,14 +141,15 @@ def chunk_sheet_html(html_str: str, char_limit: int) -> list[HtmlChunk]:
         if current_parts:
             chunk_bodies.append("\n".join([tbl_open, *current_parts, tbl_close]))
 
-    # Attach <aside> blocks to the final chunk if they fit, else put in dedicated chunk(s)
-    if asides:
-        rendered_asides = ["  " + _serialize_node(a) for a in asides]
-        asides_joined = "\n".join(rendered_asides)
-        if chunk_bodies and len(chunk_bodies[-1]) + len(asides_joined) + 1 <= effective_budget:
-            chunk_bodies[-1] = chunk_bodies[-1] + "\n" + asides_joined
+    # Attach trailing <figure> and <aside> blocks cleanly without dropping any
+    trailing_nodes = [*trailing_figures, *asides]
+    if trailing_nodes:
+        rendered_trailing = ["  " + _serialize_node(n) for n in trailing_nodes]
+        trailing_joined = "\n".join(rendered_trailing)
+        if chunk_bodies and len(chunk_bodies[-1]) + len(trailing_joined) + 1 <= effective_budget:
+            chunk_bodies[-1] = chunk_bodies[-1] + "\n" + trailing_joined
         else:
-            chunk_bodies.append(asides_joined)
+            chunk_bodies.append(trailing_joined)
 
     if not chunk_bodies:
         return [HtmlChunk(index=1, total=1, html=html_str)]

@@ -111,15 +111,18 @@ workspace/
             │   └── <book_slug>/          # 入力相対パスをミラー（例: 画面/order_spec。001_連番なし）
             │       ├── book_meta.json    # ブック単位の前処理メタデータ
             │       └── sheets/
-            │           ├── 01_<sheet_slug>.html        # 中間HTML（空白圧縮・結合再計算・図形付記済）
-            │           └── 01_<sheet_slug>.source.json # Stage 4検品用の抽出正本（セル座標/図形ID付き）
+            │           ├── assets/       # 切り出した埋め込み画像（<sheet_slug>_img01.png 等）
+            │           ├── 01_<sheet_slug>.html        # 中間HTML（空白圧縮・結合再計算・画像/図形付記済）
+            │           └── 01_<sheet_slug>.source.json # Stage 4検品用の抽出正本（セル座標/図形ID/画像情報）
             ├── stage3/
             │   ├── llm_run_log.json      # プロバイダ・モデル・トークン使用量・処理時間・エラー記録
             │   ├── prompts_dump/         # export_onlyモード時（またはデバッグ時）の投入プロンプト
             │   │   └── <book_slug>/
+            │   │       ├── assets/       # 埋め込み画像コピー（プレビュー・手動編集用）
             │   │       └── 01_<sheet_slug>.prompt.md
             │   └── markdown/
             │       └── <book_slug>/
+            │           ├── assets/       # 埋め込み画像コピー（MD内 ./assets/... リンク先）
             │           ├── INDEX.md      # ブック目次（シート一覧・種別・リンク・注意事項）
             │           ├── 01_<sheet_slug>.md
             │           └── 02_<sheet_slug>.md

@@ -13,6 +13,7 @@ from excel_doc2md.config import PipelineConfig
 from excel_doc2md.models import (
     BookMeta,
     ExcludedStrikethrough,
+    ImageAsset,
     InventoryReport,
     SheetInventory,
     SheetPreprocessSummary,
@@ -24,9 +25,49 @@ from excel_doc2md.stage2_preprocess.cell_extractor import extract_sheet_cells
 from excel_doc2md.stage2_preprocess.grid_compressor import compress_grid
 from excel_doc2md.stage2_preprocess.html_renderer import render_sheet_html
 from excel_doc2md.stage2_preprocess.visual_renderer import NoopVisualRenderer, VisualRenderer
-from excel_doc2md.utils.ooxml import SheetDrawingData, extract_workbook_drawings
+from excel_doc2md.utils.ooxml import ExtractedShape, SheetDrawingData, extract_workbook_drawings
 from excel_doc2md.utils.sanitize import read_text_utf8, write_text_utf8
 from excel_doc2md.utils.workspace import upsert_stage_manifest
+
+
+def _save_sheet_images(
+    shapes: list[ExtractedShape],
+    sheets_dir: Path,
+    sheet_slug: str,
+) -> tuple[list[ImageAsset], list[Path]]:
+    """Save extracted picture binaries into sheets/assets/ and return ImageAsset metadata."""
+    pic_shapes = [s for s in shapes if s.kind == "picture" and s.image_bytes is not None]
+    if not pic_shapes:
+        return [], []
+
+    assets_dir = sheets_dir / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+
+    assets: list[ImageAsset] = []
+    saved_paths: list[Path] = []
+    for idx, pic in enumerate(pic_shapes, start=1):
+        assert pic.image_bytes is not None
+        ext = Path(pic.image_media_path).suffix.lower() if pic.image_media_path else ".png"
+        if not ext or len(ext) > 8:
+            ext = ".png"
+        filename = f"{sheet_slug}_img{idx:02d}{ext}"
+        out_path = assets_dir / filename
+        out_path.write_bytes(pic.image_bytes)
+        saved_paths.append(out_path)
+        assets.append(
+            ImageAsset(
+                image_id=f"img_{idx:02d}",
+                name=pic.name,
+                description=pic.description,
+                anchor=pic.anchor_label,
+                from_row=pic.from_row,
+                to_row=pic.to_row,
+                relative_path=f"assets/{filename}",
+                media_source=pic.image_media_path,
+                content_ext=ext,
+            )
+        )
+    return assets, saved_paths
 
 
 def preprocess_workbook(
@@ -53,10 +94,11 @@ def preprocess_workbook(
     sheets_dir.mkdir(parents=True, exist_ok=True)
 
     drawings_by_sheet: dict[str, SheetDrawingData] = {}
-    if cfg2.extract_shapes:
+    if cfg2.extract_shapes or cfg2.extract_images:
         drawings_by_sheet = extract_workbook_drawings(
             workbook_path,
             exclude_strikethrough=cfg2.exclude_strikethrough,
+            extract_image_bytes=cfg2.extract_images,
         )
 
     summaries: list[SheetPreprocessSummary] = []
@@ -80,6 +122,13 @@ def preprocess_workbook(
                 drawing_data = drawings_by_sheet.get(s_inv.sheet_name)
                 shapes = drawing_data.shapes if drawing_data is not None else []
 
+                image_assets: list[ImageAsset] = []
+                saved_image_paths: list[Path] = []
+                if cfg2.extract_images:
+                    image_assets, saved_image_paths = _save_sheet_images(
+                        shapes, sheets_dir, s_inv.sheet_slug
+                    )
+
                 html_str = render_sheet_html(
                     book_name=wb_inv.relative_path,
                     sheet_name=s_inv.sheet_name,
@@ -88,6 +137,7 @@ def preprocess_workbook(
                     shapes=shapes,
                     comments=cells_res.comments,
                     cfg=cfg2,
+                    images=image_assets,
                 )
 
                 # Build provenance ground-truth entries for Stage 4 verification
@@ -147,6 +197,7 @@ def preprocess_workbook(
                     compressed_rows=grid.compressed_rows,
                     compressed_cols=grid.compressed_cols,
                     entries=entries,
+                    images=image_assets,
                     excluded_strikethroughs=excluded_strikes,
                     warnings=list(cells_res.warnings),
                 )
@@ -171,6 +222,9 @@ def preprocess_workbook(
                         classification=s_inv.classification,
                         html_path=html_path.relative_to(stage2_dir).as_posix(),
                         source_json_path=source_path.relative_to(stage2_dir).as_posix(),
+                        image_assets=[
+                            p.relative_to(stage2_dir).as_posix() for p in saved_image_paths
+                        ],
                         warning_count=len(source_doc.warnings),
                     )
                 )

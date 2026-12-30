@@ -43,6 +43,8 @@ stage2:
   compress_grid_padding: true
   # DrawingML XML からのオートシェイプ・グループ図形テキスト抽出
   extract_shapes: true
+  # 埋め込み画像（xl/media/*）の切り出しと対応箇所への <figure> 配置・Markdown リンク引き継ぎ
+  extract_images: true
   # セルコメント（メモ）の抽出
   extract_comments: true
   # 数式のキャッシュ値が None の場合に数式文字列をフォールバック出力するか
