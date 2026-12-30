@@ -264,3 +264,48 @@ def test_cli_stage1_convert_legacy_flag(
     assert "3 workbooks" in result.output
     assert "unsupported: 0" in result.output
     assert "Converted: 1 legacy workbook(s)" in result.output
+
+
+def test_legacy_conversion_with_relative_output_dir_and_absolute_converter_output(
+    dummy_suite,
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    """Regression test: relative stage1_dir vs converter returning .resolve()d absolute path."""
+
+    class _AbsPathConverter(_FakeLegacyConverter):
+        def convert_to_xlsx(
+            self,
+            source_path: Path,
+            dest_xlsx_path: Path,
+            *,
+            timeout_sec: int = 120,
+        ) -> ConversionResult:
+            res = super().convert_to_xlsx(source_path, dest_xlsx_path, timeout_sec=timeout_sec)
+            assert res.output_path is not None
+            return ConversionResult(
+                success=True,
+                source_path=source_path,
+                output_path=res.output_path.resolve(),
+                backend="excel_com",
+            )
+
+    monkeypatch.chdir(tmp_path)
+    cfg = load_config(
+        dotenv_path=None,
+        env={},
+        overrides={"stage1": {"legacy_conversion": {"enabled": True}}},
+    )
+    rel_run_dir = Path("workspace/output/rel_proj/20261230_120000")
+    inv, _, _ = run_stage1(
+        dummy_suite.output_dir,
+        rel_run_dir,
+        cfg,
+        converter=_AbsPathConverter(),
+    )
+    converted_wb = next(
+        wb for wb in inv.workbooks if wb.relative_path == "legacy/03_old_format.xls"
+    )
+    assert converted_wb.resolved_source_path == "converted/legacy/03_old_format.xlsx"
+    metas = run_stage2(rel_run_dir, cfg)
+    assert len(metas) == 3

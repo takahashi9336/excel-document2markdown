@@ -396,7 +396,7 @@ def scan_input(
             )
             if conv_res.success and conv_res.output_path is not None:
                 resolved_ref = (
-                    conv_res.output_path.relative_to(stage1_dir).as_posix()
+                    conv_res.output_path.resolve().relative_to(stage1_dir.resolve()).as_posix()
                     if stage1_dir is not None
                     else conv_res.output_path.as_posix()
                 )
